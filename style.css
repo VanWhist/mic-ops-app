@@ -876,3 +876,9 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ans-h { font-size: 14px; font-weight: 700; margin: 6px 0 2px; }
 .fam-ask details.fam-other { margin-top: 8px; }
 .fam-ask details.fam-other > summary { font-size: 14px; font-weight: 700; padding: 8px 4px; cursor: pointer; }
+/* オフ日（v56〜） */
+.ev-off-line { font-size: 13px; font-weight: 600; color: var(--muted); margin: 2px 0; }
+.ans-day.ans-off { color: var(--muted); }
+.ans-off-tag { display: inline-block; margin-left: 8px; font-size: 13px; }
+.ev-offset { font-size: 13px; color: var(--muted); margin: 2px 0 4px; }
+.ev-offset small { display: block; margin-top: 2px; }
