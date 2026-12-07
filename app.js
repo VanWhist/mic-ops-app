@@ -557,7 +557,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261122a';
+  var APP_VERSION = '20261207a';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -1503,6 +1503,16 @@
       if (act === 'lg-cancel') { if (formDirty(S.evLg) && !window.confirm(DISCARD_MSG)) return; S.evLg = null; renderEvents(); return; }   // v50〜
       if (act === 'lg-save') { evLgSave(key); return; }
       if (act === 'answer-partial') { adminOp('setAnswerPartial', { eventKey: key, partial: b.dataset.on === '1' }); return; }
+      if (act === 'off-day') {   // オフ日（v56〜）
+        var oev = (((S.events[S.month] || {}).data || {}).events || []).filter(function (x) { return x.key === key; })[0];
+        if (!oev) return;
+        var ocur = offOf(oev).slice(), dd = b.dataset.day, i0 = ocur.indexOf(dd);
+        if (i0 >= 0) ocur.splice(i0, 1); else ocur.push(dd);
+        if (ocur.length >= oev.dates.length) { window.alert('全部の日をオフにはできません。やめるときは予定を中止にしてください'); return; }
+        if (i0 < 0 && !window.confirm(md(dd) + '（' + WD[weekday(dd)] + '）をオフ（練習なし）にします。\n家族にはこの日の参加の回答を聞かなくなります（宿泊・担当は変わりません）。よろしいですか？')) return;
+        adminOp('setOffDays', { eventKey: key, days: ocur.sort() });
+        return;
+      }
       if (act === 'answer-open') {
         var on = b.dataset.open === '1';
         if (!on && !window.confirm('参加の受付を止めます。\n家族は回答できなくなります（それまでの回答は残ります）。よろしいですか？')) return;
@@ -1611,7 +1621,7 @@
       var un = S.myAthletes.filter(function (id) { var m = ev.answers.mine[id]; return !(m && m.a); });
       if (!un.length) return;
       count += un.length;
-      var ok = un.filter(function (id) { return ev.dates.some(function (d) { return valueOf(id, d).s === '○'; }); });
+      var ok = un.filter(function (id) { return ansDates(ev).some(function (d) { return valueOf(id, d).s === '○'; }); });
       var rest = un.filter(function (id) { return ok.indexOf(id) < 0; });
       // ○の選手が1人でもいる予定は「参加しますか？」に。答えていない選手を全員出す（［兄弟にも同じ回答］が使えるように）
       if (ok.length) ask.push({ ev: ev, ids: un, ok: ok }); else other.push({ ev: ev, ids: un });
@@ -1676,13 +1686,25 @@
   var ANSWER_NOTE_MAX = 200;
   var KIND_SIMPLE = [['終日', '参加'], ['不参加', '不参加']];
 
+  /** 参加の回答を聞く日（v56〜）：オフ日を除いた日。オフ日は「オフ」とだけ出し、回答は聞かない */
+  function ansDates(ev) {
+    var off = (ev.answers && ev.answers.offDays) || ev.offDays || [];
+    return ev.dates.filter(function (d) { return off.indexOf(d) < 0; });
+  }
+  function offOf(ev) { return (ev.answers && ev.answers.offDays) || ev.offDays || []; }
+  /** 「オフ：1/8（金）」の表示（v56〜） */
+  function offLine(ev) {
+    var off = offOf(ev);
+    return off.length ? '<div class="ev-off-line">オフ：' + off.map(function (d) { return md(d) + '（' + WD[weekday(d)] + '）'; }).join('・') + '（練習なし）</div>' : '';
+  }
+
   /** 下書きが保存済みの回答と違うか（選んだのに保存していない日がある） */
   function draftDirty(ev, id) {
     var dr = S.ansDraft && S.ansDraft[ev.key + '|' + id] && draftOf(ev.key, id);   // 手を付けていない古い下書きは作り直してから比べる（v48〜）
     if (!dr || !ev.answers) return false;
     var m = ev.answers.mine[id] || {};
     var saved = m.days || {};
-    return ev.dates.some(function (d) {
+    return ansDates(ev).some(function (d) {
       var a = dr[d], b = saved[d] || {};
       if (!a || (!a.k && !a.n)) return false;   // 何も選んで・書いていない日は「変更」ではない
       if ((a.n || '') !== (b.n || '')) return true;   // 備考を変えた（v16〜）
@@ -1742,7 +1764,7 @@
   /** 下書き → 送る形。足りない日・時間の不備があれば null と理由 */
   function draftDays(ev, dr) {
     var days = [], why = '';
-    ev.dates.forEach(function (d) {
+    ansDates(ev).forEach(function (d) {
       var v = dr[d];
       if (!v || !v.k) { why = why || md(d) + 'を選んでください'; return; }
       if (v.k === '時間' && !(v.s && v.e && v.s < v.e)) { why = why || md(d) + 'の時間（始まり・終わり）を選んでください'; return; }
@@ -1771,9 +1793,9 @@
     }
     if (act === 'allfull') {
       var all = {};
-      ev.dates.forEach(function (d) { all[d] = { k: '終日', n: (dr[d] && dr[d].n) || '' }; });   // 備考はそのまま
+      ansDates(ev).forEach(function (d) { all[d] = { k: '終日', n: (dr[d] && dr[d].n) || '' }; });   // 備考はそのまま。オフ日（v56〜）は除く
       S.ansDraft[key + '|' + id] = all;
-      answerEvent(key, [id], ev.dates.map(function (d) { return { date: d, kind: '終日', note: all[d].n }; }));
+      answerEvent(key, [id], ansDates(ev).map(function (d) { return { date: d, kind: '終日', note: all[d].n }; }));
       return;
     }
     var got = draftDays(ev, dr);
@@ -1807,8 +1829,9 @@
 
   function savedLabel(ev, m) {
     if (!m || !m.a) return '<span class="muted">未回答</span>';
-    var n = ev.dates.filter(function (d) { return m.days && m.days[d] && m.days[d].k !== '不参加'; }).length;
-    return m.a === '参加する' ? '保存済み：参加' + (ev.dates.length > 1 ? '（' + n + '/' + ev.dates.length + '日）' : '') : '保存済み：参加しない';
+    var ds = ansDates(ev);
+    var n = ds.filter(function (d) { return m.days && m.days[d] && m.days[d].k !== '不参加'; }).length;
+    return m.a === '参加する' ? '保存済み：参加' + (ds.length > 1 ? '（' + n + '/' + ds.length + '日）' : '') : '保存済み：参加しない';
   }
 
   function answerBlock(ev, id) {
@@ -1822,7 +1845,9 @@
     var h = '<div class="ans-ath' + (dirty ? ' dirty' : '') + '"' + attrs + '><div class="ans-head"><span class="ans-name">' + esc(nameOf(id)) + '</span><small class="ans-saved">' + savedLabel(ev, m) + '</small></div>' +
       '<p class="ans-unsaved" role="status"' + (dirty ? '' : ' hidden') + '>まだ保存していません。［この内容で保存］を押してください</p>' +
       (m.recheck ? '<p class="warn">日時が変わりました。もう一度選んでください（前回：' + esc(m.prev) + '）</p>' : '');
+    var offs = offOf(ev);
     ev.dates.forEach(function (d) {
+      if (offs.indexOf(d) >= 0) { h += '<div class="ans-day ans-off"><span class="ans-date">' + md(d) + '（' + WD[weekday(d)] + '）</span><span class="ans-off-tag">オフ（練習なし・回答は不要）</span></div>'; return; }   // オフ日（v56〜）
       var v = dr[d] || {};
       h += '<div class="ans-day"><span class="ans-date">' + md(d) + '（' + WD[weekday(d)] + '）</span><div class="ans-kinds">' + kinds.map(function (k) {
         var on = v.k === k[0];
@@ -1840,7 +1865,7 @@
     });
     h += '<p class="ans-note-hint">備考は管理者（城）だけが見ます</p>';
     h += '<div class="ans-acts"><button type="button" class="ans-save" data-ad="save"' + attrs + dis + '>この内容で保存</button>' +
-      (ev.dates.length > 1 ? '<button type="button" class="ans-sub" data-ad="allfull"' + attrs + dis + '>全部の日に' + (a.partial ? '終日で' : '') + '参加</button>' : '') +
+      (ansDates(ev).length > 1 ? '<button type="button" class="ans-sub" data-ad="allfull"' + attrs + dis + '>全部の日に' + (a.partial ? '終日で' : '') + '参加</button>' : '') +
       (S.myAthletes.length > 1 ? '<button type="button" class="ans-sub" data-ad="sib"' + attrs + dis + '>兄弟にも同じ回答</button>' : '') + '</div></div>';
     return h;
   }
@@ -1848,7 +1873,7 @@
   function familyCard(ev, asking, note) {
     var a = ev.answers;
     var h = '<article class="ev' + (asking ? ' ask' : '') + '"' + (asking ? '' : ' data-key="' + esc(ev.key) + '"') + '><div class="ev-date">' + evDateLabel(ev) + '</div>' +
-      '<h3 class="ev-title">' + esc(ev.title) + '</h3>' + (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') +
+      '<h3 class="ev-title">' + esc(ev.title) + '</h3>' + (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') + offLine(ev) +
       '<div class="badges"><span class="badge type">' + esc(ev.type === '練習' ? '練習会' : ev.type) + '</span>' + (ev.tentative ? '<span class="badge tent">仮</span>' : '') +
       (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付前') + '</span>' : '') + '</div>';
     if (a) {
@@ -3476,6 +3501,7 @@
     var a = ev.answers;
     if (a) {
       var un = a.unanswered.length + a.recheck.length;
+      h += offLine(ev);   // オフ日（v56〜）
       h += '<div class="ev-part ev-ans">参加（1日以上）<b>' + a.yes.length + '名</b>' + (a.yes.length ? '（' + a.yes.map(nm).join('・') + '）' : '') +
         '・不参加' + a.no.length + '名' + (a.no.length ? '（' + a.no.map(nm).join('・') + '）' : '') +
         '・未回答' + un + '名' + (a.recheck.length ? '（うち日時変更で要確認' + a.recheck.length + '名）' : '') +
@@ -3501,6 +3527,10 @@
         h += '<div class="ev-partial">時間の指定：<b>' + (a.partial ? '受け付ける' : '受け付けない（参加・不参加だけ）') + '</b> ' +
           '<button type="button" class="mini ghost2" data-act="answer-partial" data-key="' + ev.key + '" data-on="' + (a.partial ? '0' : '1') + '"' + (S.evBusy ? ' disabled' : '') + '>' +
           (a.partial ? '受け付けないにする' : '受け付けるにする') + '</button></div>';
+        if (ev.dates.length > 1) {   // オフ日（v56〜）：押した日をオフにする／戻す。オフの日は家族に回答を聞かない。宿泊・担当はそのまま
+          h += '<div class="ev-offset">オフ日：' + dayChips(ev.dates, offOf(ev), ' data-act="off-day" data-key="' + ev.key + '"', S.evBusy) +
+            '<small class="muted">押した日がオフ（練習なし）になります。家族には回答を聞きません。宿泊・担当は変わりません</small></div>';
+        }
       }
     }
     return h;
