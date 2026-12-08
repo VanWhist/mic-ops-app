@@ -882,3 +882,6 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ans-off-tag { display: inline-block; margin-left: 8px; font-size: 13px; }
 .ev-offset { font-size: 13px; color: var(--muted); margin: 2px 0 4px; }
 .ev-offset small { display: block; margin-top: 2px; }
+/* 予定の作成案（v57〜） */
+.ai-create .badge { margin-right: 4px; }
+.ai-create > div { margin: 2px 0; }
