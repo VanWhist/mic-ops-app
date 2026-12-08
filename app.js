@@ -279,6 +279,7 @@
   function btnWords(action, body) {
     if (action === 'importCalendarJoins') return body && body.apply ? ['取り込み中…', '取り込みました'] : ['照合中…', null];
     if (action === 'talkPost') return body && body.kind === 'haiku' ? ['載せています…', '載せました'] : ['送信中…', '送りました'];
+    if (action === 'aiApply' && body && body.status) return ['作成中…', null];   // 予定の作成案（v57〜）：結果はカードに出す（一部だけ作れたときに「反映しました」と出さない）
     if (BTN_WORDS[action]) return BTN_WORDS[action];
     if (/Delete|Remove/.test(action)) return ['削除中…', '削除しました'];
     return ['保存中…', '保存しました'];
@@ -557,7 +558,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261207a';
+  var APP_VERSION = '20261208a';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -5179,6 +5180,13 @@
       var turn = S.ai[+b.dataset.i];
       if (!turn || !turn.proposal || turn.pstate !== 'pending') return;
       if (b.dataset.act === 'cancel') { turn.pstate = 'cancelled'; renderAi(); return; }
+      if (turn.proposal.kind === 'create') {   // 予定の作成案（v57〜）：［下書きで作る］［確定で作る］
+        var st = b.dataset.status;
+        if (st !== '下書き' && st !== '確定') return;
+        if (st === '確定' && !turn.createRes && !window.confirm('確定で' + turn.proposal.items.length + '件の予定を作ります。\nスタッフの画面とカレンダーに出ます' + (turn.proposal.items.some(function (x) { return x.opensAnswers; }) ? '（練習会・合宿・大会は家族にも見え、参加の受付が始まります）' : '') + '。よろしいですか？')) return;
+        applyProposal(turn, { status: st });
+        return;
+      }
       applyProposal(turn);
     });
     byId('aiClear').addEventListener('click', function () {
@@ -5400,14 +5408,21 @@
     }).join('') : '<li class="read">まだありません</li>';
   }
 
-  function applyProposal(turn) {
+  function applyProposal(turn, extra) {
     turn.pstate = 'saving';
     turn.perr = '';
     renderAi();
-    api('aiApply', { proposalId: turn.proposal.id }).then(function (r) {
+    api('aiApply', Object.assign({ proposalId: turn.proposal.id }, extra || {})).then(function (r) {
       turn.pstate = 'saved';
       turn.savedCount = (r.saved || []).length;
-      if (r.kind === 'rename') {
+      if (r.kind === 'create') {
+        // 予定の作成（v57〜・管理者）：作れた分・作れなかった分を出す。作れなかった分があれば、案は残っているので押し直せる
+        turn.createRes = r;
+        if (r.retry) turn.pstate = 'pending';   // 作る前に断った予定だけ残っている → ［残りを作る］（同じ状態で）
+        if (S.month) loadEvents(S.month, true);
+        (r.months || []).forEach(function (m) { if (m !== S.month && S.events && S.events[m]) loadEvents(m, true); });
+        loadCalStatus();
+      } else if (r.kind === 'rename') {
         // 予定名（v31〜・管理者）：予定の一覧と反映の状態を読み直す
         if (S.month) loadEvents(S.month, true);
         loadCalStatus();
@@ -5435,11 +5450,65 @@
         refreshBoot();   // 自分の画面の一覧・みんなの予定にも反映する
       }
     }, function (e) {
-      turn.pstate = e.code === 'ai_expired' ? 'old' : 'pending';
-      turn.perr = e.message;
+      // 予定の作成案（v57〜）：押したのに返事が届かなかった（通信・時間切れ・サーバーの途中のエラー）ときは、作れているかもしれない
+      var sure = ['bad_request', 'forbidden', 'not_found', 'ai_expired', 'auth'].indexOf(e.code) >= 0;
+      if (turn.proposal && turn.proposal.kind === 'create' && !sure) turn.createUnsure = true;
+      turn.pstate = e.code === 'ai_expired' ? (turn.createUnsure ? 'unsure' : 'old') : 'pending';
+      turn.perr = turn.createUnsure && e.code !== 'ai_expired'
+        ? '返事が届きませんでした（' + e.message.replace(/。.*$/, '') + '）。予定が作られているかもしれないので、「計画」タブで確かめてください（もう一度押しても、作れた予定を2つにはしません）'
+        : e.code === 'ai_expired' && turn.createUnsure ? '' : e.message;
     }).then(renderAi);
   }
 
+
+  /**
+   * 予定の作成案（v57〜・管理者）：種類・名前・会場・日付（曜日）・時刻か終日・担当（その日の○△×）・注意。
+   * ボタンは［下書きで作る］［確定で作る］。確定のそばに今の動き（スタッフ・カレンダーに出る・練習会などは家族にも見え受付が始まる）を書く
+   */
+  function createProposalHtml(t, i) {
+    var p = t.proposal;
+    var body = p.items.map(function (x) {
+      var dl = function (d) { return md(d.date) + '(' + d.weekday + ')'; };
+      var range = dl(x.dates[0]) + (x.dates.length > 1 ? '〜' + dl(x.dates[x.dates.length - 1]) + '（' + x.dates.length + '日間）' : '');
+      var asg = x.assignments.length ? x.assignments.map(function (a) {
+        var days = a.availability.map(function (v) {
+          var mark = v.status + (v.note ? '（' + v.note + '）' : '');
+          return '<li class="' + (v.on ? 'on' : 'off') + (v.on && (v.status === '×' || v.status === '未入力') ? ' warn' : '') + '">' + esc(dl(v) + ' ' + (v.on ? '来る' : '来ない') + '　○△×：' + mark) + '</li>';
+        }).join('');
+        return '<div>' + esc(a.name + 'さん（' + a.roleLabel + '）') + '</div><ul class="ai-asg-days">' + days + '</ul>';
+      }).join('') : '<div class="muted">担当：なし（あとで決める）</div>';
+      return '<div class="ai-asg ai-create"><div class="ai-asg-head"><span class="badge type">' + esc(x.typeLabel) + '</span> <b>' + esc(x.name) + '</b>' + (x.nameGuessed ? ' <span class="muted">（仮の名前）</span>' : '') + '</div>' +
+        '<div>' + esc(range) + '　' + esc(x.allDay ? '終日' : x.startTime + '〜' + x.endTime) + '</div>' +
+        '<div>会場：' + (x.venue ? esc(x.venue) : '<span class="muted">なし</span>') + '</div>' + asg +
+        x.warnings.map(function (w) { return '<p class="ai-prop-msg ng">⚠ ' + esc(w) + '</p>'; }).join('') + '</div>';
+    }).join('');
+    var opens = p.items.some(function (x) { return x.opensAnswers; });
+    var res = t.createRes;
+    // 作れた予定はシートの実際の状態（下書き／確定）で出す（v57〜 レビュー対応）
+    var resHtml = res ? (res.created.length ? '<p class="ai-prop-msg ok">✓ 作りました（' + res.created.length + '件：' + esc(res.created.map(function (x) { return x.name + ' ' + md(x.startDate) + '・' + (x.status || '?'); }).join('、')) + '）</p>' : '') +
+      res.failed.filter(function (x) { return !x.unknown; }).map(function (x) { return '<p class="ai-prop-msg ng">⚠ まだ作っていません：' + esc(x.name + ' ' + md(x.startDate) + '（' + x.error + '）') + '</p>'; }).join('') +
+      res.failed.filter(function (x) { return x.unknown; }).map(function (x) { return '<p class="ai-prop-msg ng">⚠ ' + esc(x.name + ' ' + md(x.startDate) + '：' + x.error) + '</p>'; }).join('') +
+      (res.failed.some(function (x) { return x.unknown; }) ? '<p class="ai-prop-msg ng">この作成案はもう使えません（二重に作らないため）。「計画」タブで確かめて、足りない予定はそこで作ってください</p>' : '') : '';
+    var foot;
+    if (t.pstate === 'pending' && res && res.retry) {
+      foot = resHtml + '<div class="ai-prop-acts"><button type="button" class="primary" data-act="apply" data-status="' + esc(res.status) + '" data-i="' + i + '">残りを作る（' + esc(res.status) + '）</button>' +
+        '<button type="button" class="link-btn" data-act="cancel" data-i="' + i + '">やめる</button></div>' +
+        '<p class="hint">直してから押すと、まだ作っていない予定だけを「' + esc(res.status) + '」で作ります（作った予定は作り直しません）。</p>';
+    } else if (t.pstate === 'pending') {
+      foot = resHtml + '<div class="ai-prop-acts"><button type="button" class="secondary" data-act="apply" data-status="下書き" data-i="' + i + '">下書きで作る</button>' +
+        '<button type="button" class="primary" data-act="apply" data-status="確定" data-i="' + i + '">確定で作る</button>' +
+        '<button type="button" class="link-btn" data-act="cancel" data-i="' + i + '">やめる</button></div>' +
+        '<p class="hint">下書き：管理者だけに見えます（「計画」タブで直して確定できます）。<br>確定：スタッフの画面とカレンダー（MIC 予定（アプリ）・自動反映）に出ます' + (opens ? '。練習会・合宿・大会は家族にも見え、参加の受付が始まります' : '') + '。</p>';
+    } else if (t.pstate === 'saving') foot = '<p class="ai-prop-msg busy">作っています…</p>';
+    else if (t.pstate === 'saved') foot = resHtml + '<p class="hint">「計画」「予定と担当」で確かめられます。</p>';
+    else if (t.pstate === 'cancelled' && res) foot = resHtml + '<p class="ai-prop-msg">やめました（残りは作っていません）</p>';
+    else if (t.pstate === 'unsure') foot = resHtml + '<p class="ai-prop-msg ng">⚠ この案はもう使えません。予定が作られているかもしれないので、「計画」タブで確かめてください（頼み直すと同じ予定が2つになることがあります）</p>';
+    else if (t.pstate === 'cancelled') foot = '<p class="ai-prop-msg">やめました（作っていません）</p>';
+    else foot = '<p class="ai-prop-msg">この案は使えません（作っていません）</p>';
+    if (t.perr) foot += '<p class="ai-prop-msg ng">⚠ ' + esc(t.perr) + '</p>';
+    return '<div class="ai-prop' + (t.pstate === 'pending' || t.pstate === 'saving' ? '' : ' done') + '">' +
+      '<b>予定の作成案（' + p.items.length + '件）</b>' + (p.summary ? '<div class="muted">' + esc(p.summary) + '</div>' : '') + body + foot + '</div>';
+  }
 
   /** 担当の変更案（v25〜・管理者）：予定・スタッフ・役割・来る日・その人の○△×・注意 */
   function assignProposalHtml(t, i) {
@@ -5474,7 +5543,7 @@
       '<b>担当の変更案（' + p.changes.length + '件）</b>' + (p.summary ? '<div class="muted">' + esc(p.summary) + '</div>' : '') + body + foot + '</div>';
   }
 
-  var KNOWN_PROPOSALS = ['avail', 'athAvail', 'answer', 'assign', 'answerOpen', 'calShare', 'rename'];
+  var KNOWN_PROPOSALS = ['avail', 'athAvail', 'answer', 'assign', 'answerOpen', 'calShare', 'rename', 'create'];
 
   /** 予定名の変更案（v31〜・管理者）：前 → 後 */
   function renameProposalHtml(t, i) {
@@ -5561,6 +5630,7 @@
     if (p.kind === 'calShare') return calShareProposalHtml(t, i);
     if (p.kind === 'rename') return renameProposalHtml(t, i);
     if (p.kind === 'assign') return assignProposalHtml(t, i);
+    if (p.kind === 'create') return createProposalHtml(t, i);
     var answer = p.kind === 'answer';
     var rows = p.days.map(function (d) {
       var md = (+d.date.slice(5, 7)) + '/' + (+d.date.slice(8, 10)) + '(' + d.weekday + ')';
