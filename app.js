@@ -5450,8 +5450,13 @@
         refreshBoot();   // 自分の画面の一覧・みんなの予定にも反映する
       }
     }, function (e) {
-      turn.pstate = e.code === 'ai_expired' ? 'old' : 'pending';
-      turn.perr = e.message;
+      // 予定の作成案（v57〜）：押したのに返事が届かなかった（通信・時間切れ・サーバーの途中のエラー）ときは、作れているかもしれない
+      var sure = ['bad_request', 'forbidden', 'not_found', 'ai_expired', 'auth'].indexOf(e.code) >= 0;
+      if (turn.proposal && turn.proposal.kind === 'create' && !sure) turn.createUnsure = true;
+      turn.pstate = e.code === 'ai_expired' ? (turn.createUnsure ? 'unsure' : 'old') : 'pending';
+      turn.perr = turn.createUnsure && e.code !== 'ai_expired'
+        ? '返事が届きませんでした（' + e.message.replace(/。.*$/, '') + '）。予定が作られているかもしれないので、「計画」タブで確かめてください（もう一度押しても、作れた予定を2つにはしません）'
+        : e.code === 'ai_expired' && turn.createUnsure ? '' : e.message;
     }).then(renderAi);
   }
 
@@ -5497,6 +5502,7 @@
     } else if (t.pstate === 'saving') foot = '<p class="ai-prop-msg busy">作っています…</p>';
     else if (t.pstate === 'saved') foot = resHtml + '<p class="hint">「計画」「予定と担当」で確かめられます。</p>';
     else if (t.pstate === 'cancelled' && res) foot = resHtml + '<p class="ai-prop-msg">やめました（残りは作っていません）</p>';
+    else if (t.pstate === 'unsure') foot = resHtml + '<p class="ai-prop-msg ng">⚠ この案はもう使えません。予定が作られているかもしれないので、「計画」タブで確かめてください（頼み直すと同じ予定が2つになることがあります）</p>';
     else if (t.pstate === 'cancelled') foot = '<p class="ai-prop-msg">やめました（作っていません）</p>';
     else foot = '<p class="ai-prop-msg">この案は使えません（作っていません）</p>';
     if (t.perr) foot += '<p class="ai-prop-msg ng">⚠ ' + esc(t.perr) + '</p>';
