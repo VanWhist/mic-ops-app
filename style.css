@@ -886,7 +886,7 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ai-create .badge { margin-right: 4px; }
 .ai-create > div { margin: 2px 0; }
 /* 予定カードの折りたたみ（v58〜） */
-.ev-foldbar { display: flex; gap: 8px; justify-content: flex-end; margin: 4px 0 8px; }
+.ev-foldbar { display: flex; gap: 8px; justify-content: flex-start; margin: 4px 0 8px; }   /* 左寄せ（右下の Haiku君と重ならない） */
 .ev-foldbar .mini { min-height: 44px; padding: 0 14px; }
 .ev.folded { padding-top: 0; padding-bottom: 0; }
 .ev-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-height: 44px; padding: 8px 28px 8px 0; margin: 0;
@@ -920,3 +920,11 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .lg-log-at { color: var(--muted); }
 .lg-log-b { color: var(--muted); }
 .lg-log-a { font-weight: 700; }
+
+/* v58 レビュー対応 */
+.evs-who { white-space: normal; overflow-wrap: anywhere; }   /* 担当の名前が長いときは折り返す */
+.ev-fold-sum { min-width: 0; }
+.fam-ask-ok { color: var(--o, #1f7a3a); font-weight: 700; margin: 6px 0 0; }
+.lg-jump-ps { display: flex; flex-direction: column; gap: 2px; }
+.ai-fab { transition: transform .2s ease, opacity .2s ease, bottom .2s ease; }
+/* 下のボタンに重なるときは、app.js（fabTuck）が bottom を少しずつ上げる */
