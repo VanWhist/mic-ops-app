@@ -912,3 +912,11 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .lg-pend-tag { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 700; color: #8a5a00; }
 .lg-flash { outline: 3px solid #e0a100; outline-offset: 2px; }
 .fam-ask.done .lg-notice { margin-bottom: 8px; }
+/* 宿泊の答えの変更記録（v59〜・管理者） */
+.lg-log { margin: 8px 0 4px; }
+.lg-log > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.lg-log-list { list-style: none; margin: 4px 0; padding: 0; font-size: 13px; }
+.lg-log-list li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.lg-log-at { color: var(--muted); }
+.lg-log-b { color: var(--muted); }
+.lg-log-a { font-weight: 700; }

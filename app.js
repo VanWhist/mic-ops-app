@@ -389,6 +389,15 @@
     btnPressed = { key: k };
     setTimeout(function () { btnPressed = null; }, 0);   // 押したときの処理（確認の画面を含む）の間だけ
   }, true);
+  document.addEventListener('toggle', function (e) {   // 宿泊の変更記録（v59〜・管理者）：開いたら読む
+    var d = e.target;
+    if (!d || !d.getAttribute || d.getAttribute('data-lglog') == null) return;
+    var key = d.getAttribute('data-lglog');
+    S.lgLogOpen = S.lgLogOpen || {};
+    if (!!S.lgLogOpen[key] === d.open) return;   // 描き直しで同じ状態のとき
+    S.lgLogOpen[key] = d.open;
+    if (d.open) lgLogLoad(key);
+  }, true);
   document.addEventListener('click', function (e) {   // 宿泊のお知らせ（v58〜）：押すとその予定の宿泊の欄へ
     var b = e.target && e.target.closest ? e.target.closest('[data-lgjump]') : null;
     if (b) lgJump(b.getAttribute('data-lgjump'));
@@ -562,7 +571,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261209a';
+  var APP_VERSION = '20261209b';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -4809,13 +4818,49 @@
     if (l.deadline) h += '<div class="lg-info ' + (l.closed ? 'lg-closed' : 'lg-due') + '">' + (l.closed ? '回答の締切（' + lgDate(l.deadline) + '）を過ぎました。変えたいときは城さんに連絡してください' : '回答の締切：' + lgDate(l.deadline)) + '</div>';
     if (S.me.isAdmin) {
       if (l.memo) h += '<div class="lg-info lg-memo">宿のメモ（管理者だけ）：' + esc(l.memo) + '</div>';
-      h += lgSummaryHtml(l, true) + '<button type="button" class="mini" data-lg="copy" data-key="' + esc(ev.key) + '">宿に伝える内容をコピー</button>' + lgBillingHtml(l.billing);
+      h += lgSummaryHtml(l, true) + '<button type="button" class="mini" data-lg="copy" data-key="' + esc(ev.key) + '">宿に伝える内容をコピー</button>' + lgBillingHtml(l.billing) + lgLogHtml(ev);
     } else if (S.family) {
       h += S.myAthletes.map(function (id) { return lgForm(ev, id, nameOf(id)); }).join('') + lgAdultForm(ev) + lgFamilyBillHtml(l.billing);
     } else {
       h += lgSummaryHtml(l, false) + lgForm(ev, 'me', '自分');
     }
     return h + '</section>';
+  }
+
+  /**
+   * 宿泊の答えの変更記録（v59〜・管理者だけ）：開いたときに読む。新しい順に「日時・誰・夜・前→後・操作した人」
+   * 開いた・閉じたは描き直しても保つ（S.lgLogOpen）
+   */
+  function lgLogHtml(ev) {
+    S.lgLogOpen = S.lgLogOpen || {}; S.lgLog = S.lgLog || {};
+    var k = ev.key, open = !!S.lgLogOpen[k], st = S.lgLog[k];
+    var body = '';
+    if (open) {
+      if (!st || st.status === 'loading') body = '<p class="muted">読み込み中…</p>';
+      else if (st.status === 'error') body = '<p class="ai-prop-msg ng">⚠ 読み込めませんでした：' + esc(st.error) + '</p>';
+      else if (!st.items.length) body = '<p class="muted">まだ変更の記録はありません。</p>';
+      else {
+        var fmt = function (x) {
+          if (!x.stay) return '（なし）';
+          return esc(x.stay) + (x.count !== '' && x.count != null ? ' ' + esc(x.count) + '人' : '') + (x.dinner === '要' ? '・夕食' : '') + (x.breakfast === '要' ? '・朝食' : '');
+        };
+        body = '<ul class="lg-log-list">' + st.items.map(function (x) {
+          return '<li><span class="lg-log-at">' + esc(String(x.at).slice(5, 16).replace('-', '/')) + '</span> <b>' + esc(x.name) + '</b> ' + lgDate(x.night) + 'の夜：' +
+            '<span class="lg-log-b">' + fmt(x.before) + '</span> → <span class="lg-log-a">' + fmt(x.after) + '</span> <small class="muted">（' + esc(x.by) + '）</small></li>';
+        }).join('') + '</ul>' + (st.total > st.items.length ? '<p class="hint">新しい' + st.items.length + '件を表示（全部で' + st.total + '件。全部はシート lodging_log にあります）</p>' : '');
+      }
+    }
+    return '<details class="lg-log" data-lglog="' + esc(k) + '"' + (open ? ' open' : '') + '><summary>変更の記録（管理者だけ）</summary>' + body + '</details>';
+  }
+  function lgLogLoad(key) {
+    S.lgLog = S.lgLog || {};
+    S.lgLog[key] = { status: 'loading' };
+    renderEvents();
+    api('lodgingLog', { month: S.month, eventKey: key }).then(function (r) {
+      S.lgLog[key] = { status: 'ok', items: r.items || [], total: r.total || 0 };
+    }, function (e) {
+      S.lgLog[key] = { status: 'error', error: /不明な操作/.test(e.message) ? 'サーバー側（Apps Script）がまだ古い版です' : e.message };
+    }).then(renderEvents);
   }
 
   /** 夜ごとの集計。管理者は食事つきの名前・未定・泊まらない、スタッフは人数と名前 */
