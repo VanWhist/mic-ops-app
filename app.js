@@ -389,6 +389,62 @@
     btnPressed = { key: k };
     setTimeout(function () { btnPressed = null; }, 0);   // 押したときの処理（確認の画面を含む）の間だけ
   }, true);
+  document.addEventListener('toggle', function (e) {   // 宿泊の変更記録（v59〜・管理者）：開いたら読む
+    var d = e.target;
+    if (!d || !d.getAttribute || d.getAttribute('data-lglog') == null) return;
+    var key = d.getAttribute('data-lglog');
+    S.lgLogOpen = S.lgLogOpen || {};
+    if (!!S.lgLogOpen[key] === d.open) return;   // 描き直しで同じ状態のとき
+    S.lgLogOpen[key] = d.open;
+    if (d.open) lgLogLoad(key);
+  }, true);
+  // Haiku君の丸いボタン（v58〜 レビュー対応）：下のボタン・入力欄に重ならないようにする。
+  //   ふだんの位置から少しずつ上（画面の高さの半分くらいまで）へ、下に押せる物が無い位置を選ぶ。
+  //   どこも重なるときは、ふだんの位置のまま（隠すと、どこから聞けばよいか分からなくなるため）
+  var FAB_STEP = 70;
+  function fabCovers(fab) {
+    var r = fab.getBoundingClientRect(), hit = false;
+    fab.style.visibility = 'hidden';   // 下にあるものを調べる間だけ
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2, rad = r.width / 2 - 1;   // 丸の中心と、丸のふち（8か所）
+    var pts = [[cx, cy]];
+    for (var a = 0; a < 8; a++) pts.push([cx + rad * Math.cos(a * Math.PI / 4), cy + rad * Math.sin(a * Math.PI / 4)]);
+    for (var i = 0; i < pts.length && !hit; i++) {
+      var el = document.elementFromPoint(pts[i][0], pts[i][1]);
+      if (el && el.closest && el.closest('button, a, input, select, textarea, label, summary, [role="radio"]')) hit = true;
+    }
+    fab.style.visibility = '';
+    return hit;
+  }
+  function fabTuck() {
+    var fab = byId('aiFab');
+    if (!fab || fab.hidden) return;
+    var panel = byId('aiPanel');
+    fab.style.transition = 'none';   // 動いている途中の位置で測らないように、測る間だけ動きを止める
+    fab.style.bottom = '';
+    var chosen = '';
+    if (!(panel && !panel.hidden)) {
+      var base = parseFloat(getComputedStyle(fab).bottom) || 16;
+      var maxLift = Math.max(0, window.innerHeight * 0.55 - base);
+      for (var k = 0; k * FAB_STEP <= maxLift; k++) {
+        fab.style.bottom = k ? (base + k * FAB_STEP) + 'px' : '';
+        if (!fabCovers(fab)) { chosen = fab.style.bottom; break; }
+      }
+      // どこも重なるときは、ふだんの位置のまま（chosen は空）
+    }
+    fab.style.bottom = chosen;
+    void fab.offsetWidth;   // 形を確定してから動きを戻す（ちらつかない）
+    fab.style.transition = '';
+  }
+  var fabTuckQueued = false;
+  function fabTuckSoon() { if (fabTuckQueued) return; fabTuckQueued = true; (window.requestAnimationFrame || setTimeout)(function () { fabTuckQueued = false; fabTuck(); }); }
+  window.addEventListener('scroll', fabTuckSoon, { passive: true });
+  window.addEventListener('resize', fabTuckSoon);
+  setInterval(fabTuckSoon, 1000);   // 文字や画像の読み込みで位置がずれたときも（調べるのは9点だけで軽い）
+  if (window.MutationObserver) new MutationObserver(fabTuckSoon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });   // 丸いボタンを出したとき・欄を開いたときも
+  document.addEventListener('click', function (e) {   // 宿泊のお知らせ（v58〜）：押すとその予定の宿泊の欄へ
+    var b = e.target && e.target.closest ? e.target.closest('[data-lgjump]') : null;
+    if (b) lgJump(b.getAttribute('data-lgjump'));
+  });
   if (window.MutationObserver) {
     new MutationObserver(function () {
       if (btnApplying || (!btnBusy.length && !btnFlash.length)) return;
@@ -558,7 +614,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261208a';
+  var APP_VERSION = '20261209b';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -1492,6 +1548,8 @@
       if (!b || b.disabled) return;
       var act = b.dataset.act, key = b.dataset.key;
       if (act === 'open') { S.openEvent = S.openEvent === key ? null : key; renderEvents(); return; }
+      if (act === 'fold') { evFoldSet(key, !evFoldOpen(key)); renderEvents(); return; }   // カードを開く・閉じる（v58〜）
+      if (act === 'fold-all') { evFoldAll(b.dataset.open === '1'); renderEvents(); return; }
       if (!S.me.isAdmin || S.evBusy) return;
       if (act === 'plan-edit') { openPlanEditorFor(key); return; }
       if (act === 'replaced') {
@@ -1610,6 +1668,72 @@
   }
 
   /**
+   * 宿泊の答え忘れ（v58〜・城さん依頼 2026-12-09）：自分の家庭の選手が参加する日（その夜の当日か翌日に、参加の回答が終日・時間）の夜で、
+   * 宿泊が「未定」か、まだ答えていないもの。締切を過ぎた予定は除く（サーバーの「未回答」と同じ決まり。保存済みの回答で判定）
+   * 戻り値 [{ id, night, kind: '未定'｜'まだ' }]
+   */
+  function lgPendingOf(ev) {
+    var l = ev.lodging;
+    if (!l || l.closed || !l.nights || !ev.answers) return [];
+    var out = [];
+    S.myAthletes.forEach(function (id) {
+      var days = (ev.answers.mine[id] || {}).days || {};
+      var join = Object.keys(days).filter(function (d) { return days[d] && (days[d].k === '終日' || days[d].k === '時間'); });
+      var mine = (l.mine || {})[id] || {};
+      l.nights.forEach(function (n) {
+        if (join.indexOf(n) < 0 && join.indexOf(addDays(n, 1)) < 0) return;
+        var v = mine[n];
+        if (!v || !v.s) out.push({ id: id, night: n, kind: 'まだ' });
+        else if (v.s === '未定') out.push({ id: id, night: n, kind: '未定' });
+      });
+    });
+    return out;
+  }
+  /** 参加の申し込みがまだの選手がいるか（受付中の予定） */
+  function ansPendingOf(ev) {
+    if (!ev.answers || !ev.answers.open) return false;
+    return S.myAthletes.some(function (id) { var m = ev.answers.mine[id]; return !(m && m.a); });
+  }
+  /** 一覧のいちばん上の宿泊のお知らせ（v58〜）。押すとその予定の宿泊の欄へ */
+  function lgNoticeHtml(events) {
+    var rows = [];
+    (events || []).forEach(function (ev) {
+      var p = lgPendingOf(ev);
+      if (!p.length) return;
+      // 同じ予定の「未入力」「未定」は1つのお知らせに（未入力を先に）。兄弟の合計は「延べ」（v58〜 レビュー対応）
+      var sib = S.myAthletes.length > 1;
+      var parts = ['まだ', '未定'].map(function (kind) {
+        var xs = p.filter(function (x) { return x.kind === kind; });
+        if (!xs.length) return '';
+        var who = sib ? '（' + S.myAthletes.map(function (id) { var n = xs.filter(function (x) { return x.id === id; }).length; return n ? esc(nameOf(id)) + ' ' + n + '夜' : ''; }).filter(Boolean).join('・') + '）' : '';
+        return '<span class="lg-jump-p">' + (kind === 'まだ' ? '未入力' : '「未定」') + ' ' + (sib ? '延べ' : '') + xs.length + '夜' + who + '</span>';
+      }).filter(Boolean);
+      var kinds = (p.some(function (x) { return x.kind === 'まだ'; }) ? ['宿泊が未入力の夜'] : []).concat(p.some(function (x) { return x.kind === '未定'; }) ? ['「未定」の夜'] : []);
+      rows.push('<li><button type="button" class="lg-jump" data-lgjump="' + esc(ev.key) + '">' +
+        '<span class="lg-jump-k">' + kinds.join('と') + 'があります：' + esc(ev.title) + '</span>' +
+        '<span class="lg-jump-ps">' + parts.join('') + '</span><span class="lg-jump-go" aria-hidden="true">›</span></button></li>');
+    });
+    return rows.length ? '<section class="lg-notice" role="status"><h3>⚠ 宿泊の回答を確かめてください</h3><ul>' + rows.join('') + '</ul>' +
+      '<p class="hint">参加する日の夜です。「未定」は決まったら「泊まる」か「泊まらない」に直してください。</p></section>' : '';
+  }
+  /** 宿泊のお知らせから、その予定の宿泊の欄へ移る（「行ける日を入力」からは「練習会など」へ） */
+  function lgJump(key) {
+    var go = function () {
+      var el = Array.prototype.filter.call(document.querySelectorAll('#evList .lg[data-key]'), function (x) { return x.getAttribute('data-key') === key; })[0];
+      if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); el.classList.add('lg-flash'); setTimeout(function () { el.classList.remove('lg-flash'); }, 2000); }
+    };
+    // 描き終わってから移る（見つかるまで短く数回待つ。v58〜 レビュー対応）
+    var tries = 0;
+    var tryGo = function () {
+      var found = Array.prototype.some.call(document.querySelectorAll('#evList .lg[data-key]'), function (x) { return x.getAttribute('data-key') === key; });
+      if (found) { go(); return; }
+      if (++tries < 30) setTimeout(tryGo, 100);
+    };
+    if (S.tab !== 'events') { var t = document.querySelector('.tab[data-tab="events"]'); if (t) t.click(); if (S.tab !== 'events') return; }
+    setTimeout(tryGo, 0);
+  }
+
+  /**
    * 回答待ち（v54〜）：受付中で、自分の家族の選手がまだ答えていない（日時が変わって要確認も）予定。選手ごとに数える。
    * 並び：○（行ける）の日を含む予定（askList と同じもの）が先、そのほかがあと。それぞれ開始日の近い順（参加の受付には締切が無いので開始日）
    * 戻り値 { ask:[{ev, ids, ok}], other:[{ev, ids}], count }。ids はまだ答えていない選手、ok はそのうち○の日がある選手
@@ -1631,6 +1755,13 @@
     return { ask: ask, other: other, count: count };
   }
 
+  /** 宿泊の答え忘れの数（v58〜）：未定かまだの夜がある「予定×選手」の数（夜の数ではない。兄弟は選手ごと） */
+  function lgPendingCount(events) {
+    var n = 0;
+    (events || []).forEach(function (ev) { var p = lgPendingOf(ev); S.myAthletes.forEach(function (id) { if (p.some(function (x) { return x.id === id; })) n++; }); });
+    return n;
+  }
+
   /** 家族の「行ける日を入力」タブのいちばん上（v54〜）：参加の申し込みの回答待ち。中身の部品は「練習会など」と同じ（下書きも同じ） */
   function renderFamAsk() {
     var box = byId('famAsk');
@@ -1642,17 +1773,18 @@
     if (!d) { box.hidden = true; box.innerHTML = ''; return; }
     var w = waitList(d.events);
     var anyOpen = d.events.some(function (ev) { return ev.answers && ev.answers.open; });
+    var lgN = lgNoticeHtml(d.events);   // 宿泊の答え忘れ（v58〜）を、参加の回答待ちと同じ並びのいちばん上に
     if (!w.count) {
-      box.hidden = !anyOpen;   // 受付中の予定が無いときは何も出さない
-      box.className = 'fam-ask done';
-      box.innerHTML = anyOpen ? '<p>✓ 受付中の予定にはすべて回答済みです</p>' : '';
+      box.hidden = !anyOpen && !lgN;   // 受付中の予定も宿泊の答え忘れも無いときは何も出さない
+      box.className = lgN ? 'fam-ask' : 'fam-ask done';   // 宿泊の答え忘れがある間は、緑の「完了」の形にしない（v58〜 レビュー対応）
+      box.innerHTML = lgN + (anyOpen ? '<p class="fam-ask-ok">✓ 参加の申し込みはすべて回答済みです</p>' : '');
       return;
     }
     box.hidden = false;
     box.className = 'fam-ask';
     var who = function (ids) { return S.myAthletes.length > 1 && ids.length < S.myAthletes.length ? '<p class="ask-who">' + ids.map(function (id) { return esc(nameOf(id)); }).join('・') + 'がまだです</p>' : ''; };
     var msg = S.ansMsg && S.ansMsg.kind !== 'busy' ? '<p class="ev-status ' + S.ansMsg.kind + '" role="status">' + esc(S.ansMsg.text) + '</p>' : (S.ansBusy ? '<p class="ev-status busy" role="status">保存中…</p>' : '');
-    var h = '<h3>参加の申し込み：回答待ち ' + w.count + '件</h3>' + msg;
+    var h = lgN + '<h3>参加の申し込み：回答待ち ' + w.count + '件</h3>' + msg;
     if (w.ask.length) {
       h += '<h4>参加しますか？</h4><p class="hint">○（行ける）を付けた日に練習会などが決まりました。参加するかを答えてください。</p>' +
         w.ask.map(function (x) { return familyCard(x.ev, x.ids, who(x.ids)); }).join('');
@@ -1672,7 +1804,7 @@
   function renderTabsBadge() {
     if (!S.family) return;
     var d = S.upcoming && S.upcoming.data;
-    var n = d ? waitList(d.events).count : 0;   // v54〜：回答待ち（選手ごと・○を付けていない予定も）の数
+    var n = d ? waitList(d.events).count + lgPendingCount(d.events) : 0;   // v54〜：回答待ち（選手ごと・○を付けていない予定も）の数。v58〜：宿泊の答え忘れ（予定×選手）も
     var b = document.querySelector('.tab[data-tab="events"]');
     if (b) b.textContent = '練習会など' + (n ? '（' + n + '）' : '');
     tabsEdges();
@@ -1871,12 +2003,22 @@
     return h;
   }
 
+  /** カードの上の目立つ印（v58〜）：参加：まだの選手あり・宿泊：未定あり・宿泊：まだの夜あり */
+  function famFlagsHtml(ev) {
+    var f = [];
+    if (ansPendingOf(ev)) f.push('参加：まだの選手あり');
+    var p = lgPendingOf(ev);
+    if (p.some(function (x) { return x.kind === 'まだ'; })) f.push('宿泊：未入力の夜あり');
+    if (p.some(function (x) { return x.kind === '未定'; })) f.push('宿泊：未定あり');
+    return f.length ? '<div class="fam-flags">' + f.map(function (t) { return '<span class="fam-flag">⚠ ' + t + '</span>'; }).join('') + '</div>' : '';
+  }
+
   function familyCard(ev, asking, note) {
     var a = ev.answers;
     var h = '<article class="ev' + (asking ? ' ask' : '') + '"' + (asking ? '' : ' data-key="' + esc(ev.key) + '"') + '><div class="ev-date">' + evDateLabel(ev) + '</div>' +
       '<h3 class="ev-title">' + esc(ev.title) + '</h3>' + (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') + offLine(ev) +
       '<div class="badges"><span class="badge type">' + esc(ev.type === '練習' ? '練習会' : ev.type) + '</span>' + (ev.tentative ? '<span class="badge tent">仮</span>' : '') +
-      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付前') + '</span>' : '') + '</div>';
+      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付前') + '</span>' : '') + '</div>' + famFlagsHtml(ev);
     if (a) {
       h += '<div class="ev-part">参加（1日以上）：' + a.yes.length + '名' + (a.yes.length ? '（' + a.yes.map(function (x) { return esc(x.name); }).join('・') + '）' : '') + '</div>';
       if (a.open) {
@@ -1900,7 +2042,7 @@
     var d = st && st.data;
     if (!d) { byId('evList').innerHTML = ''; renderFamAsk(); return; }
     var ask = askList(d.events);
-    var h = '';
+    var h = lgNoticeHtml(d.events);   // 宿泊の答え忘れ（v58〜）
     if (ask.length) {
       h += '<section class="ask-box"><h3>参加しますか？（' + ask.length + '件）</h3><p class="hint">○（行ける）を付けた日の練習会などです。選手ごとに選んでください。</p>' +
         ask.map(function (x) { return familyCard(x.ev, x.ids); }).join('') + '</section>';
@@ -2110,6 +2252,8 @@
     }
     else { status.textContent = ''; status.className = 'ev-status'; }
     var data = st && st.data;
+    var fbar = byId('evFoldBar');
+    if (fbar) fbar.hidden = true;   // 予定が無い月・読み込み前は出さない（v58〜 レビュー対応）
     if (!data || data.month !== S.month) { byId('evList').innerHTML = ''; byId('evOrphans').innerHTML = ''; return; }
 
     // 要確認：割り当て済みなのに予定が見つからない（削除・日時変更）
@@ -2131,6 +2275,7 @@
       list = list.filter(function (ev) { return ev.dates[ev.dates.length - 1] >= today; });
     }
     if (!list.length) { byId('evList').innerHTML = '<p class="muted">' + (S.family ? 'この月のこれからの練習会・合宿・大会はありません。' : 'この月の予定はありません。') + '</p>'; return; }
+    if (fbar) fbar.hidden = !!S.family;   // v58〜：［すべて開く］［すべて閉じる］（一覧の上。家族には出さない）
     byId('evList').innerHTML = list.map(renderEventCard).join('');
     // 選んだだけでまだ保存していないプルダウンは、描き直しても選んだ値のままにする
     byId('evList').querySelectorAll('select[data-keep]').forEach(function (sel) {
@@ -3448,7 +3593,82 @@
     }).join('') + '</span>';
   }
 
+  // ---- 予定カードの折りたたみ（v58〜・城さん依頼 2026-12-09）：管理者・スタッフの「予定と担当」だけ
+  //   最初はすべて閉じる（1〜2行の要約）。押すと開いて今までと同じ中身。開いた・閉じたは端末に覚える（月を移っても・読み直しても）
+  //   ［すべて開く］［すべて閉じる］は「ふだんの形」を変える（1件ずつ開いた・閉じたものは忘れる）
+  var EV_FOLD_KEY = 'micops_ev_fold_v1', EV_FOLD_MAX = 300;
+  function evFoldState() {
+    if (S.evFold) return S.evFold;
+    var st = { def: 'closed', ex: {}, order: [] };
+    try {
+      var raw = JSON.parse(localStorage.getItem(EV_FOLD_KEY) || 'null');
+      if (raw && (raw.def === 'open' || raw.def === 'closed')) {
+        st.def = raw.def;
+        if (raw.ex && typeof raw.ex === 'object' && !Array.isArray(raw.ex)) Object.keys(raw.ex).forEach(function (k) { if (typeof raw.ex[k] === 'boolean') st.ex[k] = raw.ex[k]; });   // 壊れた値は捨てる
+        st.order = (Array.isArray(raw.order) ? raw.order : []).filter(function (k) { return typeof k === 'string' && st.ex.hasOwnProperty(k); });
+        Object.keys(st.ex).forEach(function (k) { if (st.order.indexOf(k) < 0) st.order.push(k); });
+      }
+    } catch (e) { /* 読めなければ最初の形 */ }
+    return (S.evFold = st);
+  }
+  function evFoldSave() { try { localStorage.setItem(EV_FOLD_KEY, JSON.stringify(S.evFold)); } catch (e) { /* 覚えられなくても動く */ } }
+  function evFoldOpen(key) { var st = evFoldState(); return st.ex.hasOwnProperty(key) ? !!st.ex[key] : st.def === 'open'; }
+  function evFoldSet(key, open) {
+    var st = evFoldState();
+    st.ex[key] = open;
+    st.order = st.order.filter(function (k) { return k !== key; }).concat([key]);
+    while (st.order.length > EV_FOLD_MAX) delete st.ex[st.order.shift()];   // 古いものから忘れる
+    evFoldSave();
+  }
+  function evFoldAll(open) { var st = evFoldState(); st.def = open ? 'open' : 'closed'; st.ex = {}; st.order = []; evFoldSave(); }
+
+  /** 閉じたカードの要約：種類・担当（未定は目立たせる）・参加人数・宿泊の泊数と未回答・中止など */
+  function evFoldSummary(ev) {
+    var chips = [];
+    var flag = function (t) { chips.push('<span class="evs-flag">' + t + '</span>'); };
+    var chip = function (t) { chips.push('<span class="evs-chip">' + t + '</span>'); };
+    chips.push('<span class="badge type">' + esc(ev.type === '練習' ? '練習会' : ev.type) + '</span>');
+    if (ev.appStatus === '中止' || ev.cancelled) flag('中止');
+    if (ev.appStatus === '下書き') flag('下書き');
+    if (ev.replaced) chip('置き換え済み');
+    if (ev.type === '不在') {
+      chip('不在：' + (ev.absentees && ev.absentees.length ? ev.absentees.map(function (id) { return esc(nameOf(id)); }).join('・') : '未定'));
+    } else if (ev.assigned.length) {
+      var names = [];
+      ev.assigned.forEach(function (a) { var n = nameOf(a.staffId); if (names.indexOf(n) < 0) names.push(n); });
+      var warn = ev.assigned.some(function (a) { var c = availOn(a.staffId, a.days || ev.dates); return c.x || c.n; });
+      chips.push('<span class="evs-chip evs-who">担当：' + esc(names.join('・')) + (warn ? ' <span class="warn">⚠</span>' : '') + '</span>');
+      // 役割が2つある予定（合宿のコーチ・引率など）で、足りない役割がある（v58〜 レビュー対応）
+      var missing = (ev.roles || []).filter(function (r) { return !ev.assigned.some(function (a) { return a.role === r; }); });
+      if (missing.length && !ev.cancelled && !ev.replaced) flag('担当一部未定（' + missing.map(function (r) { return ROLE_SHORT[r] || r; }).join('・') + '）');
+    } else if ((ev.roles || []).length && !ev.cancelled && !ev.replaced) flag('担当未定');
+    var a = ev.answers;
+    if (a) chip('参加' + a.yes.length + '名' + (a.open ? '' : '・受付前'));
+    var l = ev.lodging;
+    if (l) {
+      chip('宿泊' + l.nights.length + '泊');
+      var un = 0;
+      (l.summary || []).forEach(function (x) { un = Math.max(un, x.unanswered ? x.unanswered.length : (x.unansweredCount || 0)); });
+      if (un) flag('宿泊未回答 最大' + un + '名');   // 夜ごとの未回答の人数のいちばん多い夜（v58〜 レビュー対応：何の数か分かる形）
+    }
+    var off = offOf(ev);
+    if (off.length) chip('オフ' + off.length + '日');
+    return chips.join('');
+  }
+
   function renderEventCard(ev) {
+    if (!S.family) {   // 管理者・スタッフ：閉じたカード／開いたカード（v58〜）
+      var unfold = evFoldOpen(ev.key);
+      var head = '<button type="button" class="ev-fold" data-act="fold" data-key="' + ev.key + '" aria-expanded="' + unfold + '">' +
+        '<span class="ev-fold-main"><span class="ev-date">' + evDateLabel(ev) + '</span><span class="ev-title">' + esc(ev.title) + '</span></span>' +
+        '<span class="ev-fold-sum">' + evFoldSummary(ev) + '</span><span class="ev-fold-arrow" aria-hidden="true">' + (unfold ? '▴' : '▾') + '</span></button>';
+      if (!unfold) return '<article class="ev folded' + (ev.appStatus === '下書き' ? ' draft' : '') + (ev.replaced || ev.cancelled ? ' dim' : '') + '" data-key="' + ev.key + '">' + head + '</article>';
+      return renderEventCardFull(ev, head);
+    }
+    return renderEventCardFull(ev, '');
+  }
+
+  function renderEventCardFull(ev, head) {
     var open = S.openEvent === ev.key;
     var badges = '<span class="badge type">' + esc(ev.type) + (ev.typeFixed ? '✎' : '') + '</span>' +
       (ev.venue ? '<span class="badge venue">' + esc(ev.venue) + (ev.venueFixed ? '✎' : '') + '</span>' : '<span class="badge novenue">会場：' + (ev.venueFixed ? '絞らない✎' : '推定なし') + '</span>') +
@@ -3466,9 +3686,8 @@
       var warn = c.x ? ' <span class="warn">⚠×の日あり</span>' : (c.n ? ' <span class="warn">⚠未回答の日あり</span>' : '');
       return '<b>' + esc(nameOf(a.staffId)) + '</b>（' + (ROLE_SHORT[a.role] || esc(a.role)) + (a.allDays === false ? '・' + shortDays(days) : '') + '）' + warn;
     }).join('、') : '<span class="muted">未定</span>';
-    var h = '<article class="ev' + (open ? ' open' : '') + (ev.appStatus === '下書き' ? ' draft' : '') + (ev.replaced || ev.cancelled ? ' dim' : '') + '" data-key="' + ev.key + '">' +
-      '<div class="ev-date">' + evDateLabel(ev) + '</div>' +
-      '<h3 class="ev-title">' + esc(ev.title) + '</h3>' +
+    var h = '<article class="ev' + (open ? ' open' : '') + (head ? ' unfolded' : '') + (ev.appStatus === '下書き' ? ' draft' : '') + (ev.replaced || ev.cancelled ? ' dim' : '') + '" data-key="' + ev.key + '">' +
+      (head || '<div class="ev-date">' + evDateLabel(ev) + '</div><h3 class="ev-title">' + esc(ev.title) + '</h3>') +
       (ev.titleFixed && ev.titleOrig ? '<div class="ev-orig muted">元の名前：' + esc(ev.titleOrig) + '</div>' : '') +   // 予定名を直した予定（v31〜）
       (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') +
       '<div class="badges">' + badges + '</div>' +
@@ -4662,13 +4881,49 @@
     if (l.deadline) h += '<div class="lg-info ' + (l.closed ? 'lg-closed' : 'lg-due') + '">' + (l.closed ? '回答の締切（' + lgDate(l.deadline) + '）を過ぎました。変えたいときは城さんに連絡してください' : '回答の締切：' + lgDate(l.deadline)) + '</div>';
     if (S.me.isAdmin) {
       if (l.memo) h += '<div class="lg-info lg-memo">宿のメモ（管理者だけ）：' + esc(l.memo) + '</div>';
-      h += lgSummaryHtml(l, true) + '<button type="button" class="mini" data-lg="copy" data-key="' + esc(ev.key) + '">宿に伝える内容をコピー</button>' + lgBillingHtml(l.billing);
+      h += lgSummaryHtml(l, true) + '<button type="button" class="mini" data-lg="copy" data-key="' + esc(ev.key) + '">宿に伝える内容をコピー</button>' + lgBillingHtml(l.billing) + lgLogHtml(ev);
     } else if (S.family) {
       h += S.myAthletes.map(function (id) { return lgForm(ev, id, nameOf(id)); }).join('') + lgAdultForm(ev) + lgFamilyBillHtml(l.billing);
     } else {
       h += lgSummaryHtml(l, false) + lgForm(ev, 'me', '自分');
     }
     return h + '</section>';
+  }
+
+  /**
+   * 宿泊の答えの変更記録（v59〜・管理者だけ）：開いたときに読む。新しい順に「日時・誰・夜・前→後・操作した人」
+   * 開いた・閉じたは描き直しても保つ（S.lgLogOpen）
+   */
+  function lgLogHtml(ev) {
+    S.lgLogOpen = S.lgLogOpen || {}; S.lgLog = S.lgLog || {};
+    var k = ev.key, open = !!S.lgLogOpen[k], st = S.lgLog[k];
+    var body = '';
+    if (open) {
+      if (!st || st.status === 'loading') body = '<p class="muted">読み込み中…</p>';
+      else if (st.status === 'error') body = '<p class="ai-prop-msg ng">⚠ 読み込めませんでした：' + esc(st.error) + '</p>';
+      else if (!st.items.length) body = '<p class="muted">まだ変更の記録はありません。</p>';
+      else {
+        var fmt = function (x) {
+          if (!x.stay) return '（なし）';
+          return esc(x.stay) + (x.count !== '' && x.count != null ? ' ' + esc(x.count) + '人' : '') + (x.dinner === '要' ? '・夕食' : '') + (x.breakfast === '要' ? '・朝食' : '');
+        };
+        body = '<ul class="lg-log-list">' + st.items.map(function (x) {
+          return '<li><span class="lg-log-at">' + esc(String(x.at).slice(5, 16).replace('-', '/')) + '</span> <b>' + esc(x.name) + '</b> ' + lgDate(x.night) + 'の夜：' +
+            '<span class="lg-log-b">' + fmt(x.before) + '</span> → <span class="lg-log-a">' + fmt(x.after) + '</span> <small class="muted">（' + esc(x.by) + '）</small></li>';
+        }).join('') + '</ul>' + (st.total > st.items.length ? '<p class="hint">新しい' + st.items.length + '件を表示（全部で' + st.total + '件。全部はシート lodging_log にあります）</p>' : '');
+      }
+    }
+    return '<details class="lg-log" data-lglog="' + esc(k) + '"' + (open ? ' open' : '') + '><summary>変更の記録（管理者だけ）</summary>' + body + '</details>';
+  }
+  function lgLogLoad(key) {
+    S.lgLog = S.lgLog || {};
+    S.lgLog[key] = { status: 'loading' };
+    renderEvents();
+    api('lodgingLog', { month: S.month, eventKey: key }).then(function (r) {
+      S.lgLog[key] = { status: 'ok', items: r.items || [], total: r.total || 0 };
+    }, function (e) {
+      S.lgLog[key] = { status: 'error', error: /不明な操作/.test(e.message) ? 'サーバー側（Apps Script）がまだ古い版です' : e.message };
+    }).then(renderEvents);
   }
 
   /** 夜ごとの集計。管理者は食事つきの名前・未定・泊まらない、スタッフは人数と名前 */
@@ -4700,9 +4955,12 @@
     var attrs = ' data-key="' + esc(ev.key) + '" data-who="' + esc(who) + '"';
     var dirty = lgDirty(ev, who);
     var h = '<div class="lg-form' + (dirty ? ' dirty' : '') + '"' + attrs + '><div class="lg-who">' + esc(label) + 'の宿泊</div>';
+    var pend = S.family && who !== 'me' ? lgPendingOf(ev).filter(function (x) { return x.id === who; }) : [];   // 宿泊の答え忘れ（v58〜）：保存済みの回答で
     l.nights.forEach(function (n) {
       var v = dr[n] || {};
-      h += '<div class="lg-night"><span class="lg-date">' + lgDate(n) + 'の夜</span><span class="lg-btns">' + LG_STAYS.map(function (st) {
+      var pk = (pend.filter(function (x) { return x.night === n; })[0] || {}).kind;
+      h += '<div class="lg-night' + (pk ? ' lg-pend lg-pend-' + (pk === '未定' ? 'maybe' : 'none') : '') + '"><span class="lg-date">' + lgDate(n) + 'の夜' +
+        (pk ? '<small class="lg-pend-tag">' + (pk === '未定' ? '未定のまま' : '未入力') + '</small>' : '') + '</span><span class="lg-btns">' + LG_STAYS.map(function (st) {
         return '<button type="button" class="lg-btn' + (v.s === st ? ' on' : '') + '" data-lg="stay" data-night="' + n + '" data-v="' + st + '" aria-pressed="' + (v.s === st) + '"' + attrs + dis + '>' + st + '</button>';
       }).join('') + '</span>';
       if (v.s === '泊まる' && (l.dinner || l.breakfast)) {
@@ -4725,7 +4983,7 @@
     return list.filter(function (x) { return x.key === key; })[0];
   }
 
-  function lgRerender() { if (S.family) renderUpcoming(); else renderEvents(); }
+  function lgRerender() { if (S.family) { renderUpcoming(); renderTabsBadge(); } else renderEvents(); }   // v58〜：宿泊の答え忘れもタブの数に入る
 
   function lgClick(b) {
     var act = b.dataset.lg, key = b.dataset.key;
