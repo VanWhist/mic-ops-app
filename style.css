@@ -886,7 +886,7 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ai-create .badge { margin-right: 4px; }
 .ai-create > div { margin: 2px 0; }
 /* 予定カードの折りたたみ（v58〜） */
-.ev-foldbar { display: flex; gap: 8px; justify-content: flex-end; margin: 4px 0 8px; }
+.ev-foldbar { display: flex; gap: 8px; justify-content: flex-start; margin: 4px 0 8px; }   /* 左寄せ（右下の Haiku君と重ならない） */
 .ev-foldbar .mini { min-height: 44px; padding: 0 14px; }
 .ev.folded { padding-top: 0; padding-bottom: 0; }
 .ev-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-height: 44px; padding: 8px 28px 8px 0; margin: 0;
@@ -912,3 +912,13 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .lg-pend-tag { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 700; color: #8a5a00; }
 .lg-flash { outline: 3px solid #e0a100; outline-offset: 2px; }
 .fam-ask.done .lg-notice { margin-bottom: 8px; }
+
+/* v58 レビュー対応 */
+.evs-who { white-space: normal; overflow-wrap: anywhere; }   /* 担当の名前が長いときは折り返す */
+.ev-fold-sum { min-width: 0; }
+.fam-ask-ok { color: var(--o, #1f7a3a); font-weight: 700; margin: 6px 0 0; }
+.lg-jump-ps { display: flex; flex-direction: column; gap: 2px; }
+.ai-fab { transition: transform .2s ease, opacity .2s ease, bottom .2s ease; }
+.ai-fab.lift1 { bottom: calc(86px + env(safe-area-inset-bottom)); }   /* 下のボタンに重なるときは少し上へ */
+.ai-fab.lift2 { bottom: calc(156px + env(safe-area-inset-bottom)); }
+.ai-fab.away { opacity: 0; pointer-events: none; transform: translateX(80px); }   /* どこも重なるときは、その間だけ隠す（スクロールすると戻る） */
