@@ -1724,7 +1724,6 @@
   }
   /** 宿泊のお知らせから、その予定の宿泊の欄へ移る（「行ける日を入力」からは「練習会など」へ） */
   function lgJump(key, to) {
-    var sel = to === 'ans' ? '#evList > .ev[data-key] .ans, #evList > .ev[data-key]' : '#evList .lg[data-key]';   // 移動（v60〜）は参加の欄へ
     var find = function () {
       if (to === 'ans') { var card = Array.prototype.filter.call(document.querySelectorAll('#evList > .ev[data-key]'), function (x) { return x.getAttribute('data-key') === key; })[0]; return card ? card.querySelector('.ans') || card : null; }
       return Array.prototype.filter.call(document.querySelectorAll('#evList .lg[data-key]'), function (x) { return x.getAttribute('data-key') === key; })[0];
@@ -1964,7 +1963,11 @@
       renderUpcoming();
       return;
     }
+    // 移動（v60〜 レビュー対応）：質問がオンで、参加の日があるのに移動を選んでいなければ保存しない（サーバーは選ばなくても受け付ける）
+    var needTravel = function (joins) { return travelOn(ev) && joins && !dr._t; };
+    var travelMsg = function () { S.tvNeed = key + '|' + id; S.ansMsg = { kind: 'ng', text: '⚠ ' + nameOf(id) + '：移動を選んでください（城さんと一緒／各自で移動）' }; renderUpcoming(); };
     if (act === 'allfull') {
+      if (needTravel(true)) { ansDates(ev).forEach(function (d) { dr[d] = { k: '終日', n: (dr[d] && dr[d].n) || '' }; }); travelMsg(); return; }   // 全部の日を参加にして、移動を選んでもらう
       var all = {};
       if (dr._t) all._t = dr._t;   // 移動はそのまま
       ansDates(ev).forEach(function (d) { all[d] = { k: '終日', n: (dr[d] && dr[d].n) || '' }; });   // 備考はそのまま。オフ日（v56〜）は除く
@@ -1974,6 +1977,7 @@
     }
     var got = draftDays(ev, dr);
     if (got.why) { S.ansMsg = { kind: 'ng', text: '⚠ ' + nameOf(id) + '：' + got.why }; renderUpcoming(); return; }
+    if (needTravel(draftJoins(ev, dr))) { travelMsg(); return; }
     if (act === 'save') answerEvent(key, [id], got.days, draftJoins(ev, dr) ? dr._t : null);
     else if (act === 'sib') {
       var ids = S.myAthletes.slice();
@@ -2044,7 +2048,7 @@
         TRAVEL_OPTS.map(function (o) {
           var on = dr._t === o[0];
           return '<button type="button" class="ans-k' + (on ? ' on' : '') + '" data-ad="travel" data-v="' + o[0] + '"' + attrs + ' aria-pressed="' + on + '"' + dis + '>' + o[1] + '</button>';
-        }).join('') + '</div></div>';
+        }).join('') + '</div>' + (!dr._t && S.tvNeed === ev.key + '|' + id ? '<p class="ans-tv-need" role="alert">⚠ 移動を選んでください（城さんと一緒／各自で移動）。選ぶと保存できます</p>' : '') + '</div>';
     }
     h += '<p class="ans-note-hint">備考は管理者（城）だけが見ます</p>';
     h += '<div class="ans-acts"><button type="button" class="ans-save" data-ad="save"' + attrs + dis + '>この内容で保存</button>' +

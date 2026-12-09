@@ -932,3 +932,4 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ans-travel { padding: 6px 0; border-top: 1px dashed var(--line); margin-top: 4px; }
 .ans-travel.tv-pend { background: #fff3cd; border-left: 4px solid #e0a100; padding-left: 6px; border-radius: 4px; }
 .ev-travel b { margin: 0 1px; }
+.ans-tv-need { color: #b3261e; font-weight: 700; margin: 6px 0 0; font-size: 14px; }
