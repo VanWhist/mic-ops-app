@@ -919,6 +919,4 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .fam-ask-ok { color: var(--o, #1f7a3a); font-weight: 700; margin: 6px 0 0; }
 .lg-jump-ps { display: flex; flex-direction: column; gap: 2px; }
 .ai-fab { transition: transform .2s ease, opacity .2s ease, bottom .2s ease; }
-.ai-fab.lift1 { bottom: calc(86px + env(safe-area-inset-bottom)); }   /* 下のボタンに重なるときは少し上へ */
-.ai-fab.lift2 { bottom: calc(156px + env(safe-area-inset-bottom)); }
-.ai-fab.away { opacity: 0; pointer-events: none; transform: translateX(80px); }   /* どこも重なるときは、その間だけ隠す（スクロールすると戻る） */
+/* 下のボタンに重なるときは、app.js（fabTuck）が bottom を少しずつ上げる */

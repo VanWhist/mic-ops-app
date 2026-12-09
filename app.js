@@ -390,13 +390,13 @@
     setTimeout(function () { btnPressed = null; }, 0);   // 押したときの処理（確認の画面を含む）の間だけ
   }, true);
   // Haiku君の丸いボタン（v58〜 レビュー対応）：下のボタン・入力欄に重ならないようにする。
-  //   ふだんの位置 → 少し上 → もっと上 の順に、下に押せる物が無い位置を選ぶ。どこも重なるときは、その間だけ隠す（スクロールすると戻る）
-  var FAB_POS = ['', 'lift1', 'lift2'];
+  //   ふだんの位置から少しずつ上（画面の高さの半分くらいまで）へ、下に押せる物が無い位置を選ぶ。
+  //   どこも重なるときは、ふだんの位置のまま（隠すと、どこから聞けばよいか分からなくなるため）
+  var FAB_STEP = 70;
   function fabCovers(fab) {
     var r = fab.getBoundingClientRect(), hit = false;
     fab.style.visibility = 'hidden';   // 下にあるものを調べる間だけ
-    // 丸の中心と、丸のふち（8か所）を調べる
-    var cx = r.left + r.width / 2, cy = r.top + r.height / 2, rad = r.width / 2 - 1;
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2, rad = r.width / 2 - 1;   // 丸の中心と、丸のふち（8か所）
     var pts = [[cx, cy]];
     for (var a = 0; a < 8; a++) pts.push([cx + rad * Math.cos(a * Math.PI / 4), cy + rad * Math.sin(a * Math.PI / 4)]);
     for (var i = 0; i < pts.length && !hit; i++) {
@@ -410,20 +410,19 @@
     var fab = byId('aiFab');
     if (!fab || fab.hidden) return;
     var panel = byId('aiPanel');
-    var cls = ['lift1', 'lift2', 'away'];
     fab.style.transition = 'none';   // 動いている途中の位置で測らないように、測る間だけ動きを止める
-    cls.forEach(function (c) { fab.classList.remove(c); });
-    var pick = 'away';
-    if (panel && !panel.hidden) pick = '';
-    else for (var k = 0; k < FAB_POS.length; k++) {
-      if (FAB_POS[k]) fab.classList.add(FAB_POS[k]);
-      var hit = fabCovers(fab);
-      if (FAB_POS[k]) fab.classList.remove(FAB_POS[k]);
-      if (!hit) { pick = FAB_POS[k]; break; }
+    fab.style.bottom = '';
+    var chosen = '';
+    if (!(panel && !panel.hidden)) {
+      var base = parseFloat(getComputedStyle(fab).bottom) || 16;
+      var maxLift = Math.max(0, window.innerHeight * 0.55 - base);
+      for (var k = 0; k * FAB_STEP <= maxLift; k++) {
+        fab.style.bottom = k ? (base + k * FAB_STEP) + 'px' : '';
+        if (!fabCovers(fab)) { chosen = fab.style.bottom; break; }
+      }
+      // どこも重なるときは、ふだんの位置のまま（chosen は空）
     }
-    if (pick) fab.classList.add(pick);
-    fab.setAttribute('aria-hidden', pick === 'away' ? 'true' : 'false');
-    fab.tabIndex = pick === 'away' ? -1 : 0;
+    fab.style.bottom = chosen;
     void fab.offsetWidth;   // 形を確定してから動きを戻す（ちらつかない）
     fab.style.transition = '';
   }
