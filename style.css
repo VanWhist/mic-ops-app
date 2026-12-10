@@ -933,3 +933,23 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .ans-travel.tv-pend { background: #fff3cd; border-left: 4px solid #e0a100; padding-left: 6px; border-radius: 4px; }
 .ev-travel b { margin: 0 1px; }
 .ans-tv-need { color: #b3261e; font-weight: 700; margin: 6px 0 0; font-size: 14px; }
+/* 2つの切り替え（v61〜）：今の方を塗りつぶし（オン＝緑・オフ＝灰色）、もう一方は枠だけのボタン */
+.seg-row { margin: 8px 0 6px; }
+.seg-label { display: block; font-size: 13px; font-weight: 700; color: var(--text, #222); margin-bottom: 4px; }
+.seg { display: inline-flex; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.seg-b { min-height: 44px; min-width: 96px; padding: 0 14px; font: inherit; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; border: 0; margin: 0; }
+button.seg-b { background: #fff; color: var(--accent); cursor: pointer; }
+button.seg-b:disabled { opacity: .5; cursor: default; }
+.seg-b + .seg-b { border-left: 1px solid var(--line); }
+.seg-b.cur { font-weight: 700; color: #fff; }
+.seg-b.cur.is-on { background: #1f7a3a; }
+.seg-b.cur.is-off { background: #6b7280; }
+.seg-neutral .seg-b.cur.is-on { background: #6b7280; }
+.seg-b.cur::before { content: '✓ '; }
+.seg-now { font-size: 13px; color: var(--muted); margin-top: 4px; }
+/* 家族の予定カードの「今」の1行（v61〜） */
+.fam-status { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; font-size: 14px; }
+.fs-main { font-weight: 700; }
+.fs-main.is-on { color: #1f7a3a; }
+.fs-main.is-off { color: #6b7280; }
+.fs-asks { color: var(--muted); font-size: 13px; }
