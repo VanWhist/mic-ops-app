@@ -448,8 +448,11 @@
     var ed = inPlan ? S.plan && S.plan.ed : S.evLg;
     if (!ed) return;
     var rer = inPlan ? renderPlanEditor : renderEvents;
-    lodgingEdChange(ed, { dataset: { lgp: b.getAttribute('data-lgseg') }, checked: b.getAttribute('data-v') === '1', type: 'checkbox', value: '' }, rer);
-    rer();
+    // 打ちかけの仮の単価・締切（change で入る）を先に確定させる（iOS Safari ではボタンを押しても change が来ないことがある。レビュー対応）
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    var f = b.getAttribute('data-lgseg');
+    lodgingEdChange(ed, { dataset: { lgp: f }, checked: b.getAttribute('data-v') === '1', type: 'checkbox', value: '' }, rer);
+    if (f !== 'on') rer();   // 「宿泊の出欠を聞く」は lodgingEdChange が描き直す（二重に描かない）
   });
   document.addEventListener('click', function (e) {   // 宿泊のお知らせ（v58〜）：押すとその予定の宿泊の欄へ
     var b = e.target && e.target.closest ? e.target.closest('[data-lgjump]') : null;
@@ -2078,14 +2081,9 @@
     return f.length ? '<div class="fam-flags">' + f.map(function (t) { return '<span class="fam-flag">⚠ ' + t + '</span>'; }).join('') + '</div>' : '';
   }
 
-  /** 受付していない予定の言い方（v61〜）：だれかが答えた後なら「受付終了」、まだなら「受付前」 */
-  function famClosedWord(ev) {
-    var a = ev.answers;
-    return a && (a.yes.length || a.noCount || Object.keys(a.mine || {}).length) ? '受付終了' : '受付前';
-  }
   /**
    * 家族の予定カードの「今」の1行（v61〜・城さん 2026-12-10）：参加の受付・宿泊・移動を聞いているかを、言葉ではっきり
-   *   参加の受付中：答えてください／参加の受付中（回答済み。変えることもできます）／まだ受付前です（答えられません）／受付は終わりました（答えは変えられません）
+   *   参加の受付中：答えてください／参加の受付中（回答済み。変えることもできます）／今は参加の受付をしていません（答えられません）
    */
   function famStatusHtml(ev) {
     var a = ev.answers;
@@ -2094,10 +2092,10 @@
     if (a.open) {
       var done = S.myAthletes.length && S.myAthletes.every(function (id) { var m = a.mine[id]; return m && m.a; });
       lines.push('<span class="fs-main is-on">' + (done ? '参加の受付中（回答済み。変えることもできます）' : '参加の受付中：答えてください') + '</span>');
-    } else lines.push('<span class="fs-main is-off">' + (famClosedWord(ev) === '受付前' ? 'まだ受付前です（答えられません）' : '受付は終わりました（答えは変えられません）') + '</span>');
+    } else lines.push('<span class="fs-main is-off">今は参加の受付をしていません（答えられません）</span>');   // 受付前か終わったかは分からないので、言い切らない（レビュー対応）
     var asks = [];
-    if (ev.lodging) asks.push(ev.lodging.closed ? '宿泊の回答は締め切りました' : '宿泊も聞いています');
-    if (travelOn(ev)) asks.push('移動も聞いています（城さんと一緒／各自）');
+    if (ev.lodging) asks.push(ev.lodging.closed ? '宿泊の回答は締め切りました' : '宿泊も聞いています');   // 宿泊は参加の受付とは別（締切まで答えられる）
+    if (travelOn(ev) && a.open) asks.push('移動も聞いています（城さんと一緒／各自）');   // 移動は参加と一緒に答えるので、受付中だけ
     if (asks.length) lines.push('<span class="fs-asks">' + asks.join('・') + '</span>');
     return '<div class="fam-status">' + lines.join('') + '</div>';
   }
@@ -2107,7 +2105,7 @@
     var h = '<article class="ev' + (asking ? ' ask' : '') + '"' + (asking ? '' : ' data-key="' + esc(ev.key) + '"') + '><div class="ev-date">' + evDateLabel(ev) + '</div>' +
       '<h3 class="ev-title">' + esc(ev.title) + '</h3>' + (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') + offLine(ev) +
       '<div class="badges"><span class="badge type">' + esc(ev.type === '練習' ? '練習会' : ev.type) + '</span>' + (ev.tentative ? '<span class="badge tent">仮</span>' : '') +
-      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : famClosedWord(ev)) + '</span>' : '') + '</div>' + famStatusHtml(ev) + famFlagsHtml(ev);
+      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付していない') + '</span>' : '') + '</div>' + famStatusHtml(ev) + famFlagsHtml(ev);
     if (a) {
       h += '<div class="ev-part">参加（1日以上）：' + a.yes.length + '名' + (a.yes.length ? '（' + a.yes.map(function (x) { return esc(x.name); }).join('・') + '）' : '') + '</div>';
       if (a.open) {
@@ -3838,7 +3836,7 @@
       if (S.me.isAdmin) h += segSwitch({   // 参加の受付（v61〜：2つの切り替え）
         label: '参加の受付', on: a.open, onText: '受付中', offText: '止めている', cls: 'seg-open',
         nowOn: '家族が参加を答えられます', nowOff: '家族は参加を答えられません',
-        attrs: function (v) { return 'data-act="answer-open" data-key="' + ev.key + '" data-open="' + v + '"'; }, dis: S.evBusy
+        attrs: function (v) { return 'data-act="answer-open" data-key="' + esc(ev.key) + '" data-open="' + v + '"'; }, dis: S.evBusy
       });
       // 移動（v60〜）：城と一緒・各自・未回答の人数と名前（管理者・スタッフ）
       var tv = a.travel && a.travel.on ? a.travel : null;
@@ -3869,12 +3867,12 @@
         h += segSwitch({   // 時間の指定（v61〜：2つの切り替え）
           label: '時間の指定', on: a.partial, onText: '受け付ける', offText: '受け付けない', cls: 'seg-partial',
           nowOn: '家族は時間を指定して答えられます', nowOff: '家族は「参加／不参加」だけで答えます',
-          attrs: function (v) { return 'data-act="answer-partial" data-key="' + ev.key + '" data-on="' + v + '"'; }, dis: S.evBusy
+          attrs: function (v) { return 'data-act="answer-partial" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
         });
         h += segSwitch({   // 移動の質問（v60〜。v61〜：2つの切り替え）
           label: '移動の質問', on: !!tv, onText: '出す', offText: '出さない', cls: 'seg-travel',
           nowOn: '家族に移動（城さんと一緒／各自）を聞いています', nowOff: '家族には移動を聞いていません',
-          attrs: function (v) { return 'data-act="travel-q" data-key="' + ev.key + '" data-on="' + v + '"'; }, dis: S.evBusy
+          attrs: function (v) { return 'data-act="travel-q" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
         });
         if (ev.dates.length > 1) {   // オフ日（v56〜）：押した日をオフにする／戻す。オフの日は家族に回答を聞かない。宿泊・担当はそのまま
           h += '<div class="ev-offset">オフ日：' + dayChips(ev.dates, offOf(ev), ' data-act="off-day" data-key="' + ev.key + '"', S.evBusy) +
@@ -3938,7 +3936,7 @@
       segSwitch({   // v61〜：2つの切り替え。置き換え済み＝隠している（オン＝灰色の方が分かりやすいので、オンの色は使わない）
         label: 'アプリ版に置き換え', on: !!ev.replaced, onText: '置き換え済み（隠す）', offText: '置き換えていない', cls: 'seg-replaced seg-neutral',
         nowOn: 'この予定は計画・反映・スタッフ・家族の画面から隠れています', nowOff: 'この予定は表示されています',
-        attrs: function (v) { return 'data-act="replaced" data-key="' + ev.key + '" data-on="' + v + '"'; }, dis: S.evBusy
+        attrs: function (v) { return 'data-act="replaced" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
       }) + '</div>';
     // 種類・会場の手直し（アプリ側だけに保存。カレンダーには書かない）
     h += '<div class="ev-meta"><h4>種類・会場を直す</h4>' +
