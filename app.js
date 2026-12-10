@@ -441,6 +441,19 @@
   window.addEventListener('resize', fabTuckSoon);
   setInterval(fabTuckSoon, 1000);   // 文字や画像の読み込みで位置がずれたときも（調べるのは9点だけで軽い）
   if (window.MutationObserver) new MutationObserver(fabTuckSoon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });   // 丸いボタンを出したとき・欄を開いたときも
+  document.addEventListener('click', function (e) {   // 宿泊の設定の2つの切り替え（v61〜）：計画の編集・予定と担当の［宿泊を設定］
+    var b = e.target && e.target.closest ? e.target.closest('[data-lgseg]') : null;
+    if (!b || b.disabled) return;
+    var inPlan = !!b.closest('#tab-plan');
+    var ed = inPlan ? S.plan && S.plan.ed : S.evLg;
+    if (!ed) return;
+    var rer = inPlan ? renderPlanEditor : renderEvents;
+    // 打ちかけの仮の単価・締切（change で入る）を先に確定させる（iOS Safari ではボタンを押しても change が来ないことがある。レビュー対応）
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    var f = b.getAttribute('data-lgseg');
+    lodgingEdChange(ed, { dataset: { lgp: f }, checked: b.getAttribute('data-v') === '1', type: 'checkbox', value: '' }, rer);
+    if (f !== 'on') rer();   // 「宿泊の出欠を聞く」は lodgingEdChange が描き直す（二重に描かない）
+  });
   document.addEventListener('click', function (e) {   // 宿泊のお知らせ（v58〜）：押すとその予定の宿泊の欄へ
     var b = e.target && e.target.closest ? e.target.closest('[data-lgjump]') : null;
     if (b) lgJump(b.getAttribute('data-lgjump'), b.getAttribute('data-jumpto'));
@@ -614,7 +627,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261210a';
+  var APP_VERSION = '20261210b';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -2068,12 +2081,31 @@
     return f.length ? '<div class="fam-flags">' + f.map(function (t) { return '<span class="fam-flag">⚠ ' + t + '</span>'; }).join('') + '</div>' : '';
   }
 
+  /**
+   * 家族の予定カードの「今」の1行（v61〜・城さん 2026-12-10）：参加の受付・宿泊・移動を聞いているかを、言葉ではっきり
+   *   参加の受付中：答えてください／参加の受付中（回答済み。変えることもできます）／今は参加の受付をしていません（答えられません）
+   */
+  function famStatusHtml(ev) {
+    var a = ev.answers;
+    if (!a) return '';
+    var lines = [];
+    if (a.open) {
+      var done = S.myAthletes.length && S.myAthletes.every(function (id) { var m = a.mine[id]; return m && m.a; });
+      lines.push('<span class="fs-main is-on">' + (done ? '参加の受付中（回答済み。変えることもできます）' : '参加の受付中：答えてください') + '</span>');
+    } else lines.push('<span class="fs-main is-off">今は参加の受付をしていません（答えられません）</span>');   // 受付前か終わったかは分からないので、言い切らない（レビュー対応）
+    var asks = [];
+    if (ev.lodging) asks.push(ev.lodging.closed ? '宿泊の回答は締め切りました' : '宿泊も聞いています');   // 宿泊は参加の受付とは別（締切まで答えられる）
+    if (travelOn(ev) && a.open) asks.push('移動も聞いています（城さんと一緒／各自）');   // 移動は参加と一緒に答えるので、受付中だけ
+    if (asks.length) lines.push('<span class="fs-asks">' + asks.join('・') + '</span>');
+    return '<div class="fam-status">' + lines.join('') + '</div>';
+  }
+
   function familyCard(ev, asking, note) {
     var a = ev.answers;
     var h = '<article class="ev' + (asking ? ' ask' : '') + '"' + (asking ? '' : ' data-key="' + esc(ev.key) + '"') + '><div class="ev-date">' + evDateLabel(ev) + '</div>' +
       '<h3 class="ev-title">' + esc(ev.title) + '</h3>' + (ev.location ? '<div class="ev-loc">' + esc(ev.location) + '</div>' : '') + offLine(ev) +
       '<div class="badges"><span class="badge type">' + esc(ev.type === '練習' ? '練習会' : ev.type) + '</span>' + (ev.tentative ? '<span class="badge tent">仮</span>' : '') +
-      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付前') + '</span>' : '') + '</div>' + famFlagsHtml(ev);
+      (a ? '<span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '参加の受付中' : '受付していない') + '</span>' : '') + '</div>' + famStatusHtml(ev) + famFlagsHtml(ev);
     if (a) {
       h += '<div class="ev-part">参加（1日以上）：' + a.yes.length + '名' + (a.yes.length ? '（' + a.yes.map(function (x) { return esc(x.name); }).join('・') + '）' : '') + '</div>';
       if (a.open) {
@@ -3648,6 +3680,22 @@
     }).join('') + '</span>';
   }
 
+  /**
+   * 2つの切り替え（v61〜・城さん 2026-12-10）：設定の「今」がひと目で分かるように。
+   * 今の方を塗りつぶし（オン＝緑・オフ＝灰色）、もう一方は枠だけのボタン（押すと変える）。下に「今：…」の1行
+   * o = { label, on: 今オンか, onText, offText, nowOn, nowOff, attrs(押す方のボタンの属性。v は '1'＝オンにする／'0'＝オフにする), dis }
+   */
+  function segSwitch(o) {
+    var b = function (isOn) {
+      var cur = isOn === !!o.on;
+      return cur
+        ? '<span class="seg-b cur ' + (isOn ? 'is-on' : 'is-off') + '" aria-current="true">' + esc(isOn ? o.onText : o.offText) + '</span>'
+        : '<button type="button" class="seg-b" ' + o.attrs(isOn ? '1' : '0') + (o.dis ? ' disabled' : '') + '>' + esc(isOn ? o.onText : o.offText) + '</button>';
+    };
+    return '<div class="seg-row' + (o.cls ? ' ' + o.cls : '') + '"><span class="seg-label">' + esc(o.label) + '</span><span class="seg" role="group" aria-label="' + esc(o.label) + '">' + b(true) + b(false) + '</span>' +
+      '<div class="seg-now">今：' + esc(o.on ? o.nowOn : o.nowOff) + '</div></div>';
+  }
+
   // ---- 予定カードの折りたたみ（v58〜・城さん依頼 2026-12-09）：管理者・スタッフの「予定と担当」だけ
   //   最初はすべて閉じる（1〜2行の要約）。押すと開いて今までと同じ中身。開いた・閉じたは端末に覚える（月を移っても・読み直しても）
   //   ［すべて開く］［すべて閉じる］は「ふだんの形」を変える（1件ずつ開いた・閉じたものは忘れる）
@@ -3784,9 +3832,12 @@
       h += '<div class="ev-part ev-ans">参加（1日以上）<b>' + a.yes.length + '名</b>' + (a.yes.length ? '（' + a.yes.map(nm).join('・') + '）' : '') +
         '・不参加' + a.no.length + '名' + (a.no.length ? '（' + a.no.map(nm).join('・') + '）' : '') +
         '・未回答' + un + '名' + (a.recheck.length ? '（うち日時変更で要確認' + a.recheck.length + '名）' : '') +
-        ' <span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '受付中' : '受付前') + '</span>' +
-        (S.me.isAdmin ? ' <button type="button" class="mini' + (a.open ? ' ghost' : '') + '" data-act="answer-open" data-key="' + ev.key + '" data-open="' + (a.open ? '0' : '1') + '"' + (S.evBusy ? ' disabled' : '') + '>' +
-          (a.open ? '受付を止める' : '参加の受付を始める') + '</button>' : '') + '</div>';
+        ' <span class="badge ' + (a.open ? 'venue' : 'novenue') + '">' + (a.open ? '受付中' : '受付していない') + '</span>' + '</div>';
+      if (S.me.isAdmin) h += segSwitch({   // 参加の受付（v61〜：2つの切り替え）
+        label: '参加の受付', on: a.open, onText: '受付中', offText: '止めている', cls: 'seg-open',
+        nowOn: '家族が参加を答えられます', nowOff: '家族は参加を答えられません',
+        attrs: function (v) { return 'data-act="answer-open" data-key="' + esc(ev.key) + '" data-open="' + v + '"'; }, dis: S.evBusy
+      });
       // 移動（v60〜）：城と一緒・各自・未回答の人数と名前（管理者・スタッフ）
       var tv = a.travel && a.travel.on ? a.travel : null;
       if (tv) h += '<div class="ev-part ev-travel">移動：城と一緒<b>' + tv.together.length + '名</b>' + (tv.together.length ? '（' + tv.together.map(nm).join('・') + '）' : '') +
@@ -3813,15 +3864,20 @@
         return '<li>' + md(d.date) + '：' + parts.join('・') + notes + '</li>';
       }).join('') + '</ul>';
       if (S.me.isAdmin) {
-        h += '<div class="ev-partial">時間の指定：<b>' + (a.partial ? '受け付ける' : '受け付けない（参加・不参加だけ）') + '</b> ' +
-          '<button type="button" class="mini ghost2" data-act="answer-partial" data-key="' + ev.key + '" data-on="' + (a.partial ? '0' : '1') + '"' + (S.evBusy ? ' disabled' : '') + '>' +
-          (a.partial ? '受け付けないにする' : '受け付けるにする') + '</button></div>';
-        h += '<div class="ev-partial">移動の質問：<b>' + (tv ? '出す（城さんと一緒／各自）' : '出さない') + '</b> ' +   // v60〜
-          '<button type="button" class="mini ghost2" data-act="travel-q" data-key="' + ev.key + '" data-on="' + (tv ? '0' : '1') + '"' + (S.evBusy ? ' disabled' : '') + '>' +
-          (tv ? '出さないにする' : '出すにする') + '</button></div>';
+        h += segSwitch({   // 時間の指定（v61〜：2つの切り替え）
+          label: '時間の指定', on: a.partial, onText: '受け付ける', offText: '受け付けない', cls: 'seg-partial',
+          nowOn: '家族は時間を指定して答えられます', nowOff: '家族は「参加／不参加」だけで答えます',
+          attrs: function (v) { return 'data-act="answer-partial" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
+        });
+        h += segSwitch({   // 移動の質問（v60〜。v61〜：2つの切り替え）
+          label: '移動の質問', on: !!tv, onText: '出す', offText: '出さない', cls: 'seg-travel',
+          nowOn: '家族に移動（城さんと一緒／各自）を聞いています', nowOff: '家族には移動を聞いていません',
+          attrs: function (v) { return 'data-act="travel-q" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
+        });
         if (ev.dates.length > 1) {   // オフ日（v56〜）：押した日をオフにする／戻す。オフの日は家族に回答を聞かない。宿泊・担当はそのまま
           h += '<div class="ev-offset">オフ日：' + dayChips(ev.dates, offOf(ev), ' data-act="off-day" data-key="' + ev.key + '"', S.evBusy) +
-            '<small class="muted">押した日がオフ（練習なし）になります。家族には回答を聞きません。宿泊・担当は変わりません</small></div>';
+            '<small class="muted">押した日がオフ（練習なし）になります。家族には回答を聞きません。宿泊・担当は変わりません</small>' +
+            '<div class="seg-now">今：' + (offOf(ev).length ? esc(offOf(ev).map(function (d) { return md(d) + '（' + WD[weekday(d)] + '）'; }).join('・')) + 'がオフ（練習なし）' : 'オフの日はありません') + '</div></div>';   // v61〜
         }
       }
     }
@@ -3877,8 +3933,11 @@
     // 既存の予定を、アプリで作り直したとき：計画・反映・スタッフ・家族から隠す（自動では判定しない）
     h += '<div class="ev-meta"><h4>アプリ版に置き換え</h4>' +
       '<p class="hint">「計画」で同じ予定を作り直したら付けてください。計画・カレンダー反映・スタッフ・家族の画面から隠します（元のカレンダーは変えません）。</p>' +
-      '<button type="button" class="mini' + (ev.replaced ? ' ghost' : '') + '" data-act="replaced" data-key="' + ev.key + '" data-on="' + (ev.replaced ? '0' : '1') + '"' + (S.evBusy ? ' disabled' : '') + '>' +
-      (ev.replaced ? '置き換え済みを外す' : 'アプリ版に置き換え済みにする') + '</button></div>';
+      segSwitch({   // v61〜：2つの切り替え。置き換え済み＝隠している（オン＝灰色の方が分かりやすいので、オンの色は使わない）
+        label: 'アプリ版に置き換え', on: !!ev.replaced, onText: '置き換え済み（隠す）', offText: '置き換えていない', cls: 'seg-replaced seg-neutral',
+        nowOn: 'この予定は計画・反映・スタッフ・家族の画面から隠れています', nowOff: 'この予定は表示されています',
+        attrs: function (v) { return 'data-act="replaced" data-key="' + esc(ev.key) + '" data-on="' + v + '"'; }, dis: S.evBusy
+      }) + '</div>';
     // 種類・会場の手直し（アプリ側だけに保存。カレンダーには書かない）
     h += '<div class="ev-meta"><h4>種類・会場を直す</h4>' +
       '<label>種類 <select name="type" data-keep="type:' + ev.key + '"><option value="">自動（' + esc(ev.typeAuto) + '）</option>' +
@@ -5311,7 +5370,11 @@
     h += '<ul class="staff-list lga-list">' + (S.lodgings || []).map(function (l) {
       return '<li class="' + (l.active ? '' : 'off') + '"><span class="nm">' + esc(l.name) + ' <small>（' + esc(l.kind) + (l.dinner ? '・夕食あり' : '') + (l.breakfast ? '・朝食あり' : '') + (l.active ? '' : '・無効') + '）</small></span>' +
         '<button type="button" class="mini" data-lga="edit" data-id="' + esc(l.id) + '"' + dis + '>直す</button>' +
-        '<button type="button" class="mini ghost" data-lga="toggle" data-id="' + esc(l.id) + '"' + dis + '>' + (l.active ? '無効にする' : '有効に戻す') + '</button></li>';
+        segSwitch({   // v61〜：2つの切り替え
+          label: '使う', on: !!l.active, onText: '有効', offText: '無効', cls: 'seg-lga',
+          nowOn: '予定の宿泊で選べます', nowOff: '予定の宿泊では選べません（付けてある予定はそのまま）',
+          attrs: function () { return 'data-lga="toggle" data-id="' + esc(l.id) + '"'; }, dis: !!dis
+        }) + '</li>';
     }).join('') + (S.lodgings && !S.lodgings.length ? '<li class="muted">まだありません</li>' : '') + '</ul>';
     h += '<div class="lga-form"><h4>' + (f.id ? esc(f.name) + 'を直す' : '宿を追加') + '</h4>' + lgFieldsHtml(f, 'lgf') +
       '<div class="url-actions"><button type="button" class="primary" data-lga="save"' + dis + '>保存</button>' +
@@ -5350,7 +5413,11 @@
   function planLodgingHtml(ed) {
     if (!PARTIAL_DEFAULT.hasOwnProperty(ed.type)) return '';
     var lg = ed.lodging || { on: false };
-    var h = '<h3 class="pl-h">宿泊</h3><label class="chk"><input type="checkbox" data-lgp="on"' + (lg.on ? ' checked' : '') + '> 宿泊あり（家族・スタッフに夜ごとの出欠を聞く）</label>';
+    var h = '<h3 class="pl-h">宿泊</h3>' + segSwitch({   // v61〜：2つの切り替え（保存は［宿泊を保存］・計画の保存のとき）
+      label: '宿泊の出欠を聞く', on: !!lg.on, onText: 'あり', offText: 'なし', cls: 'seg-lgon',
+      nowOn: '保存すると、家族・スタッフに夜ごとの出欠を聞きます', nowOff: '保存すると、宿泊の欄は出しません',
+      attrs: function (v) { return 'data-lgseg="on" data-v="' + v + '"'; }
+    });
     if (!lg.on) return h;
     var opts = (S.lodgings || []).filter(function (l) { return l.active || l.id === lg.lodgingId; });
     h += '<div class="pl-form"><label>宿 <select data-lgp="lodgingId"><option value="">選んでください</option>' +
@@ -5365,8 +5432,11 @@
       '<label class="lg-dl">回答の締切 <input type="date" data-lgp="deadline" value="' + esc(lg.deadline || '') + '"></label>' +
       // 預かり金（目安）（v40〜）
       '<label class="lg-dl">仮の単価（1泊・円） <input type="number" inputmode="numeric" min="0" max="100000" step="1" data-lgp="unitPrice" value="' + esc(lg.unitPrice == null ? 3500 : lg.unitPrice) + '"></label>' +
-      '<label class="chk"><input type="checkbox" data-lgp="showFamily"' + (lg.showFamily ? ' checked' : '') + '> 家族用URLに預かり金（目安）を表示する</label>' +
-      '<p class="hint">表示しないあいだは、金額は管理者だけが見られます。</p>';
+      segSwitch({   // v61〜：2つの切り替え
+        label: '家族用URLに預かり金（目安）', on: !!lg.showFamily, onText: '表示する', offText: '表示しない', cls: 'seg-showfam',
+        nowOn: '保存すると、家族の画面に自分の家庭の金額（目安）を出します', nowOff: '保存すると、金額は管理者だけが見られます',
+        attrs: function (v) { return 'data-lgseg="showFamily" data-v="' + v + '"'; }
+      });
     return h;
   }
 
