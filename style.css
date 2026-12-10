@@ -928,3 +928,8 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .lg-jump-ps { display: flex; flex-direction: column; gap: 2px; }
 .ai-fab { transition: transform .2s ease, opacity .2s ease, bottom .2s ease; }
 /* 下のボタンに重なるときは、app.js（fabTuck）が bottom を少しずつ上げる */
+/* 移動（v60〜） */
+.ans-travel { padding: 6px 0; border-top: 1px dashed var(--line); margin-top: 4px; }
+.ans-travel.tv-pend { background: #fff3cd; border-left: 4px solid #e0a100; padding-left: 6px; border-radius: 4px; }
+.ev-travel b { margin: 0 1px; }
+.ans-tv-need { color: #b3261e; font-weight: 700; margin: 6px 0 0; font-size: 14px; }
