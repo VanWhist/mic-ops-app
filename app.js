@@ -627,7 +627,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261210b';
+  var APP_VERSION = '20261224a';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -1347,6 +1347,20 @@
     byId('colorCheckBox').hidden = false;   // 色の確認（v47〜）
     byId('ccLoad').addEventListener('click', loadColorCheck);
     byId('jiCheck').addEventListener('click', function () { runJoinImport(false); });
+    byId('jiAuto').addEventListener('click', function (e) {   // 自動の取り込み（v63〜）
+      var b = e.target && e.target.closest ? e.target.closest('[data-jiauto]') : null;
+      if (!b || S.jiAutoBusy) return;
+      var on = b.getAttribute('data-jiauto') === '1';
+      if (on && !confirm('15分ごとに、MICスケジュールの説明欄の「参加」「不参加」を参加の回答に入れます。説明欄から消えた名前は、取り込んだまま家族が直していない回答だけ消します。自動の取り込みを始めますか？')) return;
+      S.jiAutoBusy = true; S.jiAutoMsg = null;
+      renderJiAuto(S.cal || {});
+      api('setAutoJoinImport', { on: on }).then(function (r) {
+        if (S.cal) S.cal.autoJoin = r.autoJoin;
+        S.jiAutoMsg = { kind: 'ok', text: on ? '✓ 次の自動反映（15分以内）から取り込みます' : '✓ 自動の取り込みを止めました' };
+      }, function (e) {
+        S.jiAutoMsg = { kind: 'ng', text: '⚠ できませんでした：' + (/不明な操作/.test(e.message) ? 'サーバー側（Apps Script）がまだ古い版です' : e.message) };
+      }).then(function () { S.jiAutoBusy = false; renderJiAuto(S.cal || {}); });
+    });
     byId('jiApply').addEventListener('click', function () {
       if (confirm('照合結果の「取り込む」の選手を、参加の回答に入れますか？')) runJoinImport(true);
     });
@@ -1383,6 +1397,7 @@
     byId('calSyncBtn').disabled = !!S.calBusy || !c.configured;
     byId('calDirty').hidden = !c.dirty || !!S.calBusy;
     renderCalAuto(c);
+    renderJiAuto(c);
     if (S.calMsg) { info.textContent = S.calMsg.text; info.className = 'ev-status ' + S.calMsg.kind; return; }
     info.className = 'ev-status';
     if (c.error) { info.textContent = '⚠ ' + c.error; info.className = 'ev-status ng'; }
@@ -1457,10 +1472,24 @@
     return '参加（' + on.map(function (d) { return (+d.date.slice(5, 7)) + '/' + (+d.date.slice(8, 10)); }).join('・') + '）';
   }
 
+  // 自動の取り込みの切り替え（v63〜）。サーバーが古い（autoJoin がない）ときは出さない
+  function renderJiAuto(c) {
+    var box = byId('jiAuto');
+    if (!box) return;
+    var a = c && c.autoJoin;
+    if (!a) { box.innerHTML = ''; return; }
+    box.innerHTML = segSwitch({ label: '自動の取り込み（15分ごと）', on: !!a.on, onText: 'する', offText: 'しない', cls: 'ji-auto', dis: !!S.jiAutoBusy,
+      nowOn: '15分ごとに取り込みます' + (a.runAt ? '（最後：' + stampLabel(a.runAt) + '）' : ''), nowOff: '自動では取り込みません（下のボタンで手で取り込めます）',
+      attrs: function (v) { return 'data-jiauto="' + v + '"'; } }) +
+      (a.on && a.error ? '<p class="ev-status ng">⚠ 前回の自動の取り込みに失敗：' + esc(a.error) + '</p>' : '') +
+      (S.jiAutoMsg ? '<p class="ev-status ' + S.jiAutoMsg.kind + '">' + esc(S.jiAutoMsg.text) + '</p>' : '');
+  }
+
   function renderJoinImport(r) {
     var list = byId('jiList');
     var total = 0;
-    var evs = (r.events || []).filter(function (ev) { return ev.add.length || ev.skipped.length || ev.unknown.length; });
+    (r.events || []).forEach(function (ev) { total += (ev.remove || []).length; });   // 消すものも「取り込む」で行う（v63〜）
+    var evs = (r.events || []).filter(function (ev) { return ev.add.length || ev.skipped.length || ev.unknown.length || (ev.remove && ev.remove.length); });
     list.innerHTML = evs.map(function (ev) {
       total += ev.add.length;
       var d0 = ev.dates[0], d1 = ev.dates[ev.dates.length - 1];
@@ -1469,6 +1498,8 @@
       if (ev.add.length) h += '<div class="ji-row">' + (r.applied ? '✓ 取り込んだ：' : '取り込む：') + ev.add.map(function (x) { return esc(x.name + ' ' + jiDays(x, ev)); }).join('、') + '</div>';
       ev.skipped.forEach(function (x) { h += '<div class="ji-row muted">取り込まない：' + esc(x.name) + '（' + esc(x.reason) + '）</div>'; });
       if (ev.unknown.length) h += '<div class="ji-row muted">登録が見つからない名前：' + esc(ev.unknown.join('、')) + '</div>';
+      if (ev.remove && ev.remove.length) h += '<div class="ji-row">' + (r.applied ? '✓ 消した（説明欄から消えた・取り込んだままの回答）：' : '消す（説明欄から消えた・取り込んだままの回答）：') + esc(ev.remove.map(function (x) { return x.name; }).join('、')) + '</div>';
+      if (ev.issues && ev.issues.length) h += '<div class="ji-row muted">カレンダーの説明に出す「取り込めなかった名前」：' + esc(ev.issues.join('・')) + '</div>';
       return h + '</li>';
     }).join('');
     return total;
@@ -1483,7 +1514,7 @@
     api('importCalendarJoins', { apply: apply }, CAL_SYNC_TIMEOUT_MS).then(function (r) {
       var n = renderJoinImport(r);
       if (apply) {
-        msg.textContent = '✓ ' + r.written + '名分を取り込みました。カレンダーにも載せるときは「カレンダーに反映」を押してください';
+        msg.textContent = '✓ ' + r.written + '名分を取り込みました' + (r.removed ? '・' + r.removed + '名分を消しました' : '') + '。カレンダーにも載せるときは「カレンダーに反映」を押してください';
         msg.className = 'ev-status ok';
         byId('jiApply').hidden = true;
         if (S.cal) S.cal.dirty = true;
