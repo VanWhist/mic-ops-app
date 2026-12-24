@@ -819,6 +819,7 @@ button.btn-busy { opacity: .6; cursor: progress; pointer-events: none; }
 .pq-diff dt { color: var(--muted); }
 .pq-diff dd { margin: 0; overflow-wrap: anywhere; }
 .pq-err { margin: 4px 0 0 28px; padding: 0; list-style: none; color: var(--ng); font-size: 13px; }
+.pq-warn { margin: 4px 0 0 28px; padding: 0; list-style: none; color: var(--warn, #b26a00); font-size: 13px; }
 .pq-results ul { list-style: none; margin: 0 0 10px; padding: 0; }
 .pq-results li { padding: 3px 0; font-size: 14px; overflow-wrap: anywhere; }
 .pq-results li.ok { color: var(--o); } .pq-results li.ng { color: var(--ng); }

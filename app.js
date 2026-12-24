@@ -627,7 +627,7 @@
   // ---------------------------------------------------------------- 画面の版（v25.1〜）
   // ★ リリースのたびに APP_VERSION と version.json・index.html の ?v= をそろえて上げる。
   //   開いたとき・画面に戻ったとき（5分に1回まで）に version.json を読み、違えば「新しい版の画面があります［再読み込み］」を出す
-  var APP_VERSION = '20261224a';
+  var APP_VERSION = '20261225a';
   var versionCheckedAt = 0;
   function checkVersion() {
     if (DEMO || Date.now() - versionCheckedAt < 300000) return;
@@ -3218,7 +3218,7 @@
   // ★ 検査に通らない依頼は理由を出し、最初はチェックを外す（取り込むと「要修正」と理由がシートに戻る）。1回50件まで
   // ★ 取り込みのあとは1件ずつ保存したときと同じ。参加の受付・カレンダー反映は始めない
 
-  var REQ_FIELDS = [['type', '種類'], ['name', '名前'], ['venue', '会場'], ['dates', '日付'], ['time', '時間'], ['who', '担当'], ['memo', 'メモ'], ['calDesc', 'カレンダーの説明'], ['color', '色'], ['status', '状態']];
+  var REQ_FIELDS = [['type', '種類'], ['name', '名前'], ['venue', '会場'], ['dates', '日付'], ['time', '時間'], ['who', '担当'], ['memo', 'メモ'], ['calDesc', 'カレンダーの説明'], ['color', '色'], ['lodging', '宿泊'], ['status', '状態']];
   function openPlanReq() {
     var p = S.plan;
     p.req = { status: 'loading', items: [], pick: {}, confirm: false, opId: newOpId(), results: null };
@@ -3249,7 +3249,13 @@
         var multi = o.startDate !== o.endDate;
         return staffNm(a.staffId) + '（' + (ROLE_SHORT[a.role] || a.role) + (multi && a.days ? '・' + shortDays(a.days) : '') + '）';
       }).join('・') : '未定');
-    return { type: tp, name: o.name || '', venue: o.venue || 'なし', dates: sd + ed, time: o.allDay ? '終日' : (o.startTime + '–' + o.endTime), who: who, memo: o.memo || 'なし', calDesc: o.calDesc || 'なし', color: o.color ? gcName(o.color) : '自動', status: o.status || '' };
+    return { type: tp, name: o.name || '', venue: o.venue || 'なし', dates: sd + ed, time: o.allDay ? '終日' : (o.startTime + '–' + o.endTime), who: who, memo: o.memo || 'なし', calDesc: o.calDesc || 'なし', color: o.color ? gcName(o.color) : '自動', lodging: reqLodText(o.lodging), status: o.status || '' };
+  }
+  // 宿泊（v64〜）：宿・夜・締切・仮の単価・家族に預かり金を1行に。宿泊なしは「なし」
+  function reqLodText(l) {
+    if (!l) return 'なし';
+    return l.name + '（' + (l.nights.length ? l.nights.map(function (n) { return (+n.slice(5, 7)) + '/' + (+n.slice(8, 10)); }).join('・') + 'の夜' : '夜なし') +
+      (l.deadline ? '・締切 ' + (+l.deadline.slice(5, 7)) + '/' + (+l.deadline.slice(8, 10)) : '') + '・1泊 ' + Number(l.price).toLocaleString() + '円' + (l.showFamily ? '・家族に預かり金を出す' : '') + '）';
   }
   function reqItemHtml(it, withPick, dis) {
     var q = S.plan.req, on = !!q.pick[it.id];
@@ -3269,7 +3275,8 @@
         h += '<p class="pq-sub">' + esc(a.dates + '　' + a.name + '（' + a.type + '・' + a.time + (a.venue !== 'なし' ? '・' + a.venue : '') + '）') + '</p>' +
           '<p class="pq-sub muted">' + esc(a.who + '／' + (a.status === '確定' ? '確定で作る' + (PARTIAL_DEFAULT.hasOwnProperty(it.after.type) ? (it.after.autoOpen === false ? '（受付は始めない）' : '（受付も始める）') : '') : '下書きで作る') + (a.memo !== 'なし' ? '／メモ：' + a.memo : '')) + '</p>' +
           (a.calDesc !== 'なし' ? '<p class="pq-sub muted">カレンダーの説明：' + esc(a.calDesc) + '</p>' : '') +
-          (a.color !== '自動' ? '<p class="pq-sub muted">色：' + esc(a.color) + '</p>' : '');
+          (a.color !== '自動' ? '<p class="pq-sub muted">色：' + esc(a.color) + '</p>' : '') +
+          (a.lodging && a.lodging !== 'なし' ? '<p class="pq-sub muted">宿泊：' + esc(a.lodging) + '</p>' : '');
       }
     }
     if (it.answers) {   // 参加の回答がある予定の日時を変える依頼（v45〜）
@@ -3281,6 +3288,7 @@
           '<label><input type="radio" name="pqAns-' + esc(it.id) + '" data-pq="ans" data-id="' + esc(it.id) + '" value="recheck"' + (md === 'recheck' ? ' checked' : '') + dis + '> 答え直してもらう</label>';
       h += '</div>';
     }
+    if (it.warnings && it.warnings.length) h += '<ul class="pq-warn">' + it.warnings.map(function (w) { return '<li>⚠ ' + esc(w) + '</li>'; }).join('') + '</ul>';   // 宿泊の回答がある夜を外す（v64〜）
     if (it.errors && it.errors.length) h += '<ul class="pq-err">' + it.errors.map(function (e) { return '<li>⚠ ' + esc(e) + '</li>'; }).join('') + '</ul>';
     return h + '</li>';
   }
