@@ -8,7 +8,7 @@
 <meta name="format-detection" content="telephone=no">
 <title>MIC 予定</title>
 <meta name="apple-mobile-web-app-title" content="MIC 予定">
-<link rel="stylesheet" href="style.css?v=20261210b">
+<link rel="stylesheet" href="style.css?v=20261225a">
 </head>
 <body>
 <header class="top">
@@ -186,6 +186,8 @@
     <details id="joinImportBox" class="deacon" hidden>
       <summary>カレンダーの参加者を取り込む</summary>
       <p class="hint">「MICスケジュール」の説明欄で「参加」「不参加」の下に書いた選手名を、アプリの参加の回答に入れます。登録済みの選手だけで、家族がアプリで回答済みの選手は上書きしません。「（23日のみ）」はその日だけ参加、「（1日のみ）」「（調整中）」など日が決まらないものは取り込みません。</p>
+      <p class="hint">自動の取り込み（v63〜）を「する」にすると、15分ごとの自動反映で同じように取り込みます。説明欄から消えた名前は、取り込んだまま家族が直していない回答だけ消します。取り込めなかった名前は「MIC 予定（アプリ）」の説明の最後に出します。</p>
+      <div id="jiAuto"></div>
       <div class="cal-bar-row">
         <button id="jiCheck" type="button" class="secondary">照合する</button>
         <button id="jiApply" type="button" class="primary" hidden>取り込む</button>
@@ -372,7 +374,7 @@
   </div>
 </section>
 
-<script src="config.js?v=20261210b"></script>
-<script src="app.js?v=20261210b"></script>
+<script src="config.js?v=20261225a"></script>
+<script src="app.js?v=20261225a"></script>
 </body>
 </html>
